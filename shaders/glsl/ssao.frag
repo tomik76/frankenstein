@@ -58,11 +58,10 @@ void main() {
     vec3 T = normalize(cross(up, N));
     vec3 B = cross(N, T);
 
-    const float radius = 0.85;
-    const float bias = 0.035;
+    const float radius = 1.15;
+    const float bias = 0.016;
     float occ = 0.0;
 
-    // 16 cosine-weighted hemisphere directions (spiral)
     const int SAMPLES = 16;
     for (int i = 0; i < SAMPLES; ++i) {
         float fi = (float(i) + 0.5) / float(SAMPLES);
@@ -72,7 +71,7 @@ void main() {
         float zH = sqrt(max(0.0, 1.0 - fi));
 
         vec3 hemiDir = T * disk.x + B * disk.y + N * zH;
-        float scale = mix(0.18, 1.0, fi * fi);
+        float scale = mix(0.14, 1.0, fi * fi);
         vec3 sp = P + hemiDir * (radius * scale);
 
         vec4 sc = ubo.proj * vec4(sp, 1.0);
@@ -84,10 +83,9 @@ void main() {
 
         vec3 sPos = reconstructViewPos(suv, sDepth);
         float rangeCheck = smoothstep(0.0, 1.0, radius / max(abs(P.z - sPos.z), 1e-3));
-        // Right-handed view space: closer to camera = larger (less negative) Z
         occ += (sPos.z >= sp.z + bias ? 1.0 : 0.0) * rangeCheck;
     }
 
     float ao = 1.0 - (occ / float(SAMPLES));
-    outAO = clamp(pow(clamp(ao, 0.0, 1.0), 1.85), 0.14, 1.0);
+    outAO = clamp(pow(clamp(ao, 0.0, 1.0), 3.0), 0.08, 1.0);
 }

@@ -10,22 +10,22 @@ void main() {
     float r = length(inUV);
 
     if (inKind == 0u) {
-        // Crisp tapered rain streak
-        float streak = (1.0 - abs(inUV.x)) * smoothstep(1.0, 0.1, abs(inUV.y));
-        outColor = vec4(inColor.rgb * streak, inColor.a * streak);
+        // Silky tapered rain streak
+        float streak = (1.0 - abs(inUV.x)) * smoothstep(1.0, 0.15, abs(inUV.y));
+        outColor = vec4(inColor.rgb * streak, inColor.a * streak * 0.65);
     } else if (inKind == 5u) {
-        // Expanding concentric rain splash ring on wet cobblestones
-        float ring = smoothstep(0.95, 0.80, r) * smoothstep(0.55, 0.78, r);
-        outColor = vec4(inColor.rgb, inColor.a * ring);
+        // Delicate subtle rain ripple (no cartoon white circles!)
+        float ring = smoothstep(0.92, 0.84, r) * smoothstep(0.74, 0.83, r);
+        outColor = vec4(vec3(0.45, 0.56, 0.80), inColor.a * ring * 0.28);
     } else if (inKind == 6u) {
         // Soft translucent rising smoke wisp
         float smoke = smoothstep(1.0, 0.18, r);
-        outColor = vec4(inColor.rgb, inColor.a * smoke * smoke);
+        outColor = vec4(inColor.rgb, inColor.a * smoke * smoke * 0.72);
     } else {
         // HDR embers / sparks / ectoplasm / dust motes
         float glow = smoothstep(1.0, 0.0, r);
         glow = glow * glow;
-        float hdr = (inKind == 1u || inKind == 4u) ? 3.2 : (inKind == 3u ? 1.8 : 1.0);
+        float hdr = (inKind == 1u || inKind == 4u) ? 3.2 : (inKind == 3u ? 1.8 : 0.85);
         outColor = vec4(inColor.rgb * hdr, inColor.a * glow);
     }
 }

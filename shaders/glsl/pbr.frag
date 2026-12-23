@@ -70,18 +70,18 @@ vec3 F_Schlick(float cosT, vec3 F0) {
     return F0 + (1.0 - F0) * pow(clamp(1.0 - cosT, 0.0, 1.0), 5.0);
 }
 
-// 16-tap rotated Vogel-disk soft PCF moonlight shadows
+// Crisp-soft 16-tap rotated Vogel-disk PCF moonlight shadows
 float calcMoonShadow(vec4 sc, float NdotL) {
     vec3 proj = sc.xyz / max(sc.w, 1e-5);
     vec2 uv = proj.xy * 0.5 + 0.5;
     if (uv.x < 0.002 || uv.x > 0.998 || uv.y < 0.002 || uv.y > 0.998 || proj.z < 0.0 || proj.z > 1.0) {
         return 1.0;
     }
-    float bias = max(0.0018 * (1.0 - NdotL), 0.00065);
+    float bias = max(0.0014 * (1.0 - NdotL), 0.0005);
     float rot = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
     mat2 rm = mat2(cos(rot), -sin(rot), sin(rot), cos(rot));
     vec2 texel = vec2(1.0 / 2048.0);
-    float spread = 2.6;
+    float spread = 1.75;
 
     float lit = 0.0;
     for (int i = 0; i < 16; ++i) {
@@ -93,20 +93,20 @@ float calcMoonShadow(vec4 sc, float NdotL) {
     return lit / 16.0;
 }
 
-// Soft omnidirectional cubemap shadow for primary flame / player lamp
+// Tighter omnidirectional cubemap shadow for crisp dancing firelight shadows
 float calcPointShadow(vec3 worldPos, vec3 lightPos, float radius) {
     if (radius <= 0.1) return 1.0;
     vec3 dir = worldPos - lightPos;
     float d = length(dir);
     if (d >= radius) return 1.0;
     float cur = d / radius;
-    float bias = 0.022 + 0.015 * cur;
+    float bias = 0.008 + 0.008 * cur;
 
     const vec3 offsets[8] = vec3[](
         vec3( 1,  1,  1), vec3(-1,  1,  1), vec3( 1, -1,  1), vec3(-1, -1,  1),
         vec3( 1,  1, -1), vec3(-1,  1, -1), vec3( 1, -1, -1), vec3(-1, -1, -1)
     );
-    float disk = 0.018 * (0.4 + cur);
+    float disk = 0.011 * (0.4 + cur);
     float lit = 0.0;
     for (int i = 0; i < 8; ++i) {
         float closest = texture(pointShadowMap, dir + offsets[i] * disk).r;
@@ -115,31 +115,29 @@ float calcPointShadow(vec3 worldPos, vec3 lightPos, float radius) {
     return lit * 0.125;
 }
 
-// Animated concentric rain-splash ripples on wet puddles/stone
 vec2 rainRippleOffset(vec2 p, float t) {
     vec2 cell = floor(p * 1.8);
     vec2 f = fract(p * 1.8) - 0.5;
     float h = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
     float phase = fract(t * 0.95 + h);
     float r = length(f);
-    float ring = sin((r - phase * 0.45) * 44.0) * exp(-abs(r - phase * 0.45) * 18.0) * (1.0 - phase);
+    float ring = sin((r - phase * 0.42) * 38.0) * exp(-abs(r - phase * 0.42) * 20.0) * (1.0 - phase);
     return normalize(f + vec2(1e-4)) * ring;
 }
 
-// Parallax Occlusion Mapping (uses orm.a height map)
 vec2 applyPOM(vec2 uv, float layer, vec3 viewDirTS, float scale) {
-    if (scale <= 0.0005 || viewDirTS.z < 0.10) return uv;
-    const float minSteps = 6.0;
-    const float maxSteps = 12.0;
+    if (scale <= 0.0005 || viewDirTS.z < 0.14) return uv;
+    const float minSteps = 5.0;
+    const float maxSteps = 10.0;
     float steps = mix(maxSteps, minSteps, clamp(viewDirTS.z, 0.0, 1.0));
     float layerDepth = 1.0 / steps;
     float curLayerDepth = 0.0;
-    vec2 P = clamp(viewDirTS.xy / max(viewDirTS.z, 0.25), -1.8, 1.8) * scale;
+    vec2 P = clamp(viewDirTS.xy / max(viewDirTS.z, 0.30), -1.4, 1.4) * scale;
     vec2 deltaUV = P / steps;
     vec2 curUV = uv;
     float curMapDepth = 1.0 - textureLod(ormArray, vec3(curUV, layer), 0.0).a;
 
-    for (int i = 0; i < 12; ++i) {
+    for (int i = 0; i < 10; ++i) {
         if (float(i) >= steps || curLayerDepth >= curMapDepth) break;
         curUV -= deltaUV;
         curMapDepth = 1.0 - textureLod(ormArray, vec3(curUV, layer), 0.0).a;
@@ -153,15 +151,14 @@ vec2 applyPOM(vec2 uv, float layer, vec3 viewDirTS, float scale) {
     return mix(curUV, prevUV, w);
 }
 
-// Analytical night-sky / moonlight / horizon IBL
 vec3 sampleNightIBL(vec3 R, float rough, float outdoor) {
     float h = clamp(R.y * 0.5 + 0.5, 0.0, 1.0);
     vec3 skyCol = outdoor > 0.5
-        ? mix(vec3(0.015, 0.022, 0.048), vec3(0.065, 0.095, 0.22), smoothstep(0.35, 0.92, h))
-        : mix(vec3(0.010, 0.010, 0.018), vec3(0.042, 0.036, 0.062), smoothstep(0.25, 0.95, h));
-    float moonSpec = pow(max(dot(R, normalize(ubo.moonDirIntensity.xyz)), 0.0), mix(96.0, 6.0, rough));
-    skyCol += ubo.moonColorFlash.rgb * moonSpec * (outdoor > 0.5 ? 1.8 : 0.35) * (1.0 - rough * 0.65);
-    skyCol += vec3(0.28, 0.38, 0.72) * ubo.moonColorFlash.w * 0.65;
+        ? mix(vec3(0.012, 0.018, 0.042), vec3(0.055, 0.082, 0.185), smoothstep(0.35, 0.92, h))
+        : mix(vec3(0.008, 0.008, 0.015), vec3(0.036, 0.030, 0.052), smoothstep(0.25, 0.95, h));
+    float moonSpec = pow(max(dot(R, normalize(ubo.moonDirIntensity.xyz)), 0.0), mix(64.0, 6.0, rough));
+    skyCol += ubo.moonColorFlash.rgb * moonSpec * (outdoor > 0.5 ? 1.15 : 0.25) * (1.0 - rough * 0.72);
+    skyCol += vec3(0.22, 0.30, 0.62) * ubo.moonColorFlash.w * 0.55;
     return skyCol;
 }
 
@@ -178,23 +175,20 @@ void main() {
     vec3 geoN = normalize(inNormal);
     if (dot(geoN, V) < 0.0) geoN = -geoN;
 
-    // Mirror-crisp wet courtyard puddle (real planar reflection + rain ripples!)
+    // Mirror-crisp wet courtyard puddle (real planar reflection + subtle rain ripples)
     if ((flags & 4) != 0) {
-        float distC = length(inLocalY);
         vec2 rip = (ubo.counts.y == 1) ? rainRippleOffset(inWorldPos.xz, time) : vec2(0.0);
-        vec3 pN = normalize(vec3(rip.x * 0.14, 1.0, rip.y * 0.14));
-        float fresnel = 0.22 + 0.78 * pow(clamp(1.0 - max(dot(pN, V), 0.0), 0.0, 1.0), 3.0);
+        vec3 pN = normalize(vec3(rip.x * 0.10, 1.0, rip.y * 0.10));
+        float fresnel = 0.20 + 0.80 * pow(clamp(1.0 - max(dot(pN, V), 0.0), 0.0, 1.0), 3.0);
 
         vec4 rClip = ubo.reflectViewProj * vec4(inWorldPos, 1.0);
         vec2 rUV = rClip.xy / max(abs(rClip.w), 1e-4) * 0.5 + 0.5;
-        rUV = clamp(rUV + rip * 0.016, 0.003, 0.997);
+        rUV = clamp(rUV + rip * 0.010, 0.003, 0.997);
         vec3 reflCol = texture(reflectMap, rUV).rgb;
 
-        // Soft puddle radial feather from mesh UV
         vec2 pOff = (inUV - vec2(0.5)) * 2.0;
-        float edge = 1.0 - smoothstep(0.55, 0.98, length(pOff));
+        float edge = 1.0 - smoothstep(0.50, 0.98, length(pOff));
 
-        // Add glossy warm flame specular glints onto puddles
         vec3 specAdd = vec3(0.0);
         for (int i = 0; i < ubo.counts.x; ++i) {
             vec3 Lvec = ubo.lights[i].posRadius.xyz - inWorldPos;
@@ -205,10 +199,10 @@ void main() {
                 vec3 H = normalize(L + V);
                 float att = clamp(1.0 - d / rad, 0.0, 1.0);
                 specAdd += ubo.lights[i].colorIntensity.rgb * ubo.lights[i].colorIntensity.w *
-                           pow(max(dot(pN, H), 0.0), 120.0) * att * att * 0.85;
+                           pow(max(dot(pN, H), 0.0), 96.0) * att * att * 0.55;
             }
         }
-        vec3 col = mix(vec3(0.012, 0.016, 0.028), reflCol * 1.15, fresnel) + specAdd;
+        vec3 col = mix(vec3(0.010, 0.014, 0.024), reflCol * 0.92, fresnel) + specAdd;
         outColor = vec4(col, edge * pc.baseColor.a);
         return;
     }
@@ -226,8 +220,7 @@ void main() {
     float layer = pc.emissiveLayer.w;
     vec3 viewDirTS = normalize(vec3(dot(V, T), dot(V, B), dot(V, geoN)));
     vec2 uv = inUV;
-    // Apply POM depth relief on masonry/cobblestones/bark
-    float pomScale = ((flags & 32) != 0) ? 0.032 : (layer > 11.5 && layer < 12.5 ? 0.025 : 0.0);
+    float pomScale = ((flags & 32) != 0) ? 0.018 : (layer > 11.5 && layer < 12.5 ? 0.015 : 0.0);
     if (!isReflectPass && pomScale > 0.0) {
         uv = applyPOM(uv, layer, viewDirTS, pomScale);
     }
@@ -236,27 +229,33 @@ void main() {
     vec3 nMap = texture(normalArray, vec3(uv, layer)).xyz * 2.0 - 1.0;
     vec4 orm  = texture(ormArray, vec3(uv, layer));
 
-    vec3 N = normalize(TBN * vec3(nMap.xy * 1.25, nMap.z));
+    vec3 N = normalize(TBN * vec3(nMap.xy * 0.85, nMap.z));
     if (dot(N, geoN) < 0.0) N = geoN;
 
     vec3 albedo = albS.rgb * pc.baseColor.rgb;
-    float rough = clamp(orm.g * pc.matParams.x, 0.06, 1.0);
+    float rough = clamp(orm.g * pc.matParams.x, 0.14, 1.0);
     float metal = clamp(orm.b * pc.matParams.y, 0.0, 1.0);
     float matAO = orm.r;
 
-    // Subtle geometric floor/wall crevice AO darkening for grounded heaviness
+    // Grounded geometric wall/floor crevice darkening
     float creviceAO = 1.0;
-    if ((flags & 32) != 0 && inWorldPos.y >= 0.0 && inWorldPos.y < 0.65) {
-        creviceAO = mix(0.46, 1.0, smoothstep(0.0, 0.65, inWorldPos.y));
+    if ((flags & 32) != 0 && inWorldPos.y >= 0.0 && inWorldPos.y < 0.85) {
+        creviceAO = mix(0.32, 1.0, smoothstep(0.0, 0.85, inWorldPos.y));
     }
 
-    // Wetness sheen on outdoor flagstones during rain
+    // Subtle dampness sheen on outdoor flagstones without white pixel sparkle
     if (ubo.counts.y == 1 && (flags & 32) != 0 && geoN.y > 0.85) {
-        rough = mix(rough, 0.14, smoothstep(0.45, 0.85, 1.0 - orm.a) * 0.55);
-        albedo *= 0.86;
+        rough = mix(rough, 0.24, smoothstep(0.45, 0.85, 1.0 - orm.a) * 0.55);
+        albedo *= 0.88;
     }
 
-    // Screen-space GTAO / SSAO (skip during planar reflection pass)
+    // Specular anti-aliasing (Toksvig/Kaplanyan variance filter kills white sparkling noise!)
+    vec3 dndu = dFdx(N);
+    vec3 dndv = dFdy(N);
+    float nVar = clamp(dot(dndu, dndu) + dot(dndv, dndv), 0.0, 0.65);
+    rough = clamp(sqrt(rough * rough + nVar * 0.42), 0.16, 1.0);
+
+    // Screen-space GTAO / SSAO
     float ssao = 1.0;
     if (!isReflectPass) {
         vec2 sUV = clamp(gl_FragCoord.xy * ubo.screenParams.zw, 0.0, 1.0);
@@ -269,13 +268,13 @@ void main() {
 
     vec3 Lo = vec3(0.0);
 
-    // 1. Directional Moonlight + Storm Lightning Flash + Soft 16-tap PCF Shadow
+    // 1. Directional Moonlight + Storm Lightning Flash + Soft PCF Shadow
     {
         vec3 L = normalize(ubo.moonDirIntensity.xyz);
         vec3 H = normalize(L + V);
         float NdotL = max(dot(N, L), 0.0);
         float sh = isReflectPass ? 1.0 : calcMoonShadow(inShadowCoord, NdotL);
-        float moonPow = ubo.moonDirIntensity.w + ubo.moonColorFlash.w * 2.6;
+        float moonPow = ubo.moonDirIntensity.w + ubo.moonColorFlash.w * 2.4;
         vec3 rad = ubo.moonColorFlash.rgb * moonPow;
 
         float D = D_GGX(max(dot(N, H), 0.0), rough);
@@ -286,14 +285,13 @@ void main() {
 
         Lo += (kD * albedo / PI + spec) * rad * NdotL * sh;
 
-        // Soft wrap SSS on porcelain skin, wax candles, organs
         if ((flags & 64) != 0) {
-            float wrap = max((dot(N, L) + 0.55) / 1.55, 0.0);
-            Lo += albedo * rad * wrap * 0.28 * (0.35 + 0.65 * sh);
+            float wrap = max((dot(N, L) + 0.45) / 1.45, 0.0);
+            Lo += albedo * rad * wrap * 0.22 * (0.25 + 0.75 * sh);
         }
     }
 
-    // 2. Dynamic Flickering Point Lights (Fire, Candelabras, Braziers, Lamp, Tesla, Ghosts)
+    // 2. Dynamic Flickering Point Lights + Omnidirectional Cubemap Shadows
     int lightCount = ubo.counts.x;
     for (int i = 0; i < lightCount; ++i) {
         vec3 lPos = ubo.lights[i].posRadius.xyz;
@@ -306,12 +304,10 @@ void main() {
         vec3 H = normalize(L + V);
         float NdotL = max(dot(N, L), 0.0);
 
-        // Physically grounded warm falloff with smooth radius cutoff
         float win = clamp(1.0 - pow(d / rad, 4.0), 0.0, 1.0);
-        float att = (win * win) / (0.38 + d * d * 0.42);
+        float att = (win * win) / (0.42 + d * d * 0.44);
         vec3 radiance = ubo.lights[i].colorIntensity.rgb * ubo.lights[i].colorIntensity.w * att;
 
-        // Omnidirectional cubemap shadow for the primary shadow-casting flame/lamp!
         float pSh = 1.0;
         if (!isReflectPass && ubo.pointShadowPosRad.w > 0.1 && distance(lPos, ubo.pointShadowPosRad.xyz) < 0.25) {
             pSh = calcPointShadow(inWorldPos, ubo.pointShadowPosRad.xyz, ubo.pointShadowPosRad.w);
@@ -326,48 +322,45 @@ void main() {
         Lo += (kD * albedo / PI + spec) * radiance * NdotL * pSh;
 
         if ((flags & 64) != 0) {
-            float wrap = max((dot(N, L) + 0.65) / 1.65, 0.0);
-            Lo += albedo * radiance * wrap * 0.35 * (0.25 + 0.75 * pSh);
+            float wrap = max((dot(N, L) + 0.55) / 1.55, 0.0);
+            Lo += albedo * radiance * wrap * 0.26 * (0.20 + 0.80 * pSh);
         }
     }
 
-    // 3. Ambient + Procedural Night-Sky IBL (deep rich obsidian shadows!)
+    // 3. Ambient + Procedural Night-Sky IBL (deep obsidian shadow contrast!)
     vec3 R = reflect(-V, N);
     vec3 envDiff = ubo.ambientFogDensity.rgb * albedo * totalAO;
     vec3 F_ibl = F_Schlick(NdotV, F0);
-    vec3 envSpec = sampleNightIBL(R, rough, float(ubo.counts.y)) * F_ibl * mix(1.0 - rough * 0.8, 1.0, metal) * totalAO;
+    vec3 envSpec = sampleNightIBL(R, rough, float(ubo.counts.y)) * F_ibl * mix(1.0 - rough * 0.85, 1.0, metal) * totalAO;
 
-    // 4. Planar reflection blend onto polished marble floors inside Lab/Sanctuary
-    if (!isReflectPass && geoN.y > 0.90 && inWorldPos.y < 0.04 && (flags & 32) != 0 && rough < 0.28) {
+    // 4. Planar reflection blend onto polished marble floors
+    if (!isReflectPass && geoN.y > 0.90 && inWorldPos.y < 0.04 && (flags & 32) != 0 && rough < 0.30) {
         vec4 rClip = ubo.reflectViewProj * vec4(inWorldPos, 1.0);
         vec2 rUV = clamp(rClip.xy / max(abs(rClip.w), 1e-4) * 0.5 + 0.5, 0.002, 0.998);
         vec3 pRefl = texture(reflectMap, rUV).rgb;
-        envSpec = mix(envSpec, pRefl * (0.12 + 0.55 * F_ibl.r), (0.28 - rough) / 0.28);
+        envSpec = mix(envSpec, pRefl * (0.10 + 0.48 * F_ibl.r), (0.30 - rough) / 0.30);
     }
 
-    // 5. Charlie-style Velvet / Lace Sheen on Bride's Gown
+    // 5. Velvet / Lace Sheen
     float rimTerm = pow(clamp(1.0 - NdotV, 0.0, 1.0), 3.4);
-    vec3 rimCol = ubo.moonColorFlash.rgb * rimTerm * pc.extra.y * (0.25 + 0.75 * totalAO);
+    vec3 rimCol = ubo.moonColorFlash.rgb * rimTerm * pc.extra.y * (0.20 + 0.80 * totalAO);
     if ((flags & 128) != 0) {
-        float sheen = pow(clamp(1.0 - NdotV, 0.0, 1.0), 4.0) * 0.38;
-        rimCol += (ubo.moonColorFlash.rgb * 0.7 + vec3(0.18, 0.14, 0.20)) * sheen;
+        float sheen = pow(clamp(1.0 - NdotV, 0.0, 1.0), 4.0) * 0.32;
+        rimCol += (ubo.moonColorFlash.rgb * 0.65 + vec3(0.16, 0.12, 0.18)) * sheen;
     }
 
     vec3 color = envDiff + envSpec + Lo + rimCol + pc.emissiveLayer.rgb;
 
-    // Crypt darkness dread without the Storm Lamp
     if (ubo.fogColorDarkness.w > 0.01) {
         float pd = length(inWorldPos.xz - ubo.playerPosLamp.xz);
         float vis = exp(-pd * 0.42 * (1.0 - ubo.playerPosLamp.w));
-        color *= mix(0.10, 1.0, vis);
+        color *= mix(0.08, 1.0, vis);
     }
 
-    // Subtle atmospheric depth fog
     float camDist = length(ubo.camPosTime.xyz - inWorldPos);
     float fogAmt = 1.0 - exp(-max(camDist - 16.0, 0.0) * ubo.ambientFogDensity.w);
-    color = mix(color, ubo.fogColorDarkness.rgb, clamp(fogAmt, 0.0, 0.62));
+    color = mix(color, ubo.fogColorDarkness.rgb, clamp(fogAmt, 0.0, 0.60));
 
-    // Spectral ghost ectoplasm Fresnel translucency
     float alpha = pc.baseColor.a;
     if ((flags & 1) != 0) {
         float fres = pow(clamp(1.0 - NdotV, 0.0, 1.0), 1.8);

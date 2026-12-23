@@ -1396,7 +1396,7 @@ void FrankensteinApp::updateFrameUBO(uint32_t frameIdx) {
     glm::mat4 refViewProj = proj * refView;
 
     // Moon shines from open South-East side across room onto floor & North/West brick walls
-    glm::vec3 moonDir = glm::normalize(glm::vec3(0.56f, 0.74f, 0.36f));
+    glm::vec3 moonDir = glm::normalize(glm::vec3(0.76f, 0.46f, 0.44f));
     glm::mat4 lView = glm::lookAt(moonDir * 24.0f, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
     glm::mat4 lProj = glm::orthoRH(-12.0f, 12.0f, -12.0f, 12.0f, 2.0f, 48.0f);
     lProj[1][1] *= -1.0f;
@@ -1411,7 +1411,7 @@ void FrankensteinApp::updateFrameUBO(uint32_t frameIdx) {
     currentUBO.camPosTime = glm::vec4(camPos, game.totalTime);
     currentUBO.screenParams = glm::vec4(wF, hF, 1.0f / wF, 1.0f / hF);
 
-    float moonInt = r.outdoor ? 1.85f : (r.zone == fk::ZoneType::Crypt ? 0.14f : 0.42f);
+    float moonInt = r.outdoor ? 2.65f : (r.zone == fk::ZoneType::Crypt ? 0.14f : 0.48f); (r.zone == fk::ZoneType::Crypt ? 0.14f : 0.42f);
     currentUBO.moonDirIntensity = glm::vec4(moonDir, moonInt);
     currentUBO.moonColorFlash = glm::vec4(0.56f, 0.68f, 1.0f, game.lightningFlash);
 
@@ -1689,7 +1689,7 @@ void FrankensteinApp::buildSceneDraws() {
                 addFlame(pr.pos + glm::vec3(0.0f, 0.46f * pr.scale.y, 0.40f * pr.scale.z), 0.34f, 0.68f, pr.pos.x * 2.1f + pr.pos.z, 1.65f);
                 break;
             case fk::PropType::Brazier:
-                opaqueDraws.push_back({ fk::MESH_BRAZIER, makePC(m, {0.60f,0.56f,0.54f,1}, {0.32f,0.08f,0.01f,fk::TEX_WROUGHT_IRON}, 0.44f, 0.90f) });
+                opaqueDraws.push_back({ fk::MESH_BRAZIER, makePC(m, {0.38f,0.36f,0.36f,1}, {0.0f,0.0f,0.0f,fk::TEX_WROUGHT_IRON}, 0.38f, 0.92f) });
                 addFlame(pr.pos + glm::vec3(0.0f, 1.05f * pr.scale.y, 0.0f), 0.72f * pr.scale.x, 1.18f * pr.scale.y, pr.pos.x * 1.3f + pr.pos.z * 0.7f, 1.95f);
                 break;
             case fk::PropType::Crate:
@@ -1705,7 +1705,7 @@ void FrankensteinApp::buildSceneDraws() {
                 break;
             case fk::PropType::SanctuaryArch: {
                 float pulse = 0.72f + 0.28f * std::sin(game.totalTime * 2.4f);
-                opaqueDraws.push_back({ fk::MESH_SANCTUARY_ARCH, makePC(m, {0.88f,0.96f,1.0f,1}, glm::vec4(glm::vec3(0.32f,0.95f,1.15f) * pulse, fk::TEX_EMISSIVE_GLASS), 0.28f, 0.2f, 1.0f, 0.0f, 0.0f, 0.75f) });
+                opaqueDraws.push_back({ fk::MESH_SANCTUARY_ARCH, makePC(m, {0.62f,0.72f,0.78f,1}, glm::vec4(glm::vec3(0.04f,0.16f,0.22f) * pulse, fk::TEX_MARBLE), 0.32f, 0.18f, 1.0f, fk::MAT_FLAG_WORLD_UV, 0.0f, 0.85f) });
                 break;
             }
             case fk::PropType::PrisonCell:
@@ -1733,7 +1733,7 @@ void FrankensteinApp::buildSceneDraws() {
                 opaqueDraws.push_back({ fk::MESH_RUBBLE, makePC(m, {0.68f,0.68f,0.72f,1}, {0,0,0,fk::TEX_CRYPT_STONE}, 0.94f, 0.0f) });
                 break;
             case fk::PropType::SkullPile:
-                opaqueDraws.push_back({ fk::MESH_SKULL_PILE, makePC(m, {0.90f,0.86f,0.76f,1}, {0,0,0,fk::TEX_BONE_FLESH}, 0.62f, 0.0f, 1.0f, fk::MAT_FLAG_SSS) });
+           opaqueDraws.push_back({ fk::MESH_SKULL_PILE, makePC(m, {0.58f,0.52f,0.40f,1}, {0,0,0,fk::TEX_BONE_FLESH}, 0.82f, 0.0f, 1.0f, 0.0f) });
                 break;
             case fk::PropType::Bookshelf:
                 opaqueDraws.push_back({ fk::MESH_BOOKSHELF, makePC(m, {0.62f,0.46f,0.34f,1}, {0,0,0,fk::TEX_WOOD_PLANKS}, 0.86f, 0.0f) });
@@ -1809,7 +1809,7 @@ void FrankensteinApp::buildSceneDraws() {
                 false, true });
         } else if (e.type == fk::EnemyType::Skeleton) {
             opaqueDraws.push_back({ fk::MESH_SKELETON,
-                makePC(em, {0.92f,0.88f,0.78f,1.0f}, {0.06f,0.05f,0.03f,fk::TEX_BONE_FLESH}, 0.62f, 0.0f, 1.0f, fk::MAT_FLAG_SSS, 0.0f, 0.55f) });
+                makePC(em, {0.68f,0.61f,0.48f,1.0f}, {0.0f,0.0f,0.0f,fk::TEX_BONE_FLESH}, 0.78f, 0.0f, 1.0f, 0.0f, 0.0f, 0.45f) });
         } else {
             opaqueDraws.push_back({ fk::MESH_GHOUL,
                 makePC(em, {0.46f,0.60f,0.44f,1.0f}, {0.14f,0.06f,0.03f,fk::TEX_FABRIC}, 0.85f, 0.0f, 1.0f, fk::MAT_FLAG_VELVET, 0.0f, 0.45f) });
