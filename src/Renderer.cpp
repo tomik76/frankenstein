@@ -1602,7 +1602,7 @@ void FrankensteinApp::buildSceneDraws() {
         int len = horiz ? fk::ROOM_W : fk::ROOM_D;
         float wallYaw = horiz ? 0.0f : glm::half_pi<float>();
         fk::MeshId segMesh = isNear ? fk::MESH_WALL_CUTAWAY : fk::MESH_WALL_FULL;
-        float flags = fk::MAT_FLAG_WORLD_UV | (isNear ? fk::MAT_FLAG_CUTAWAY : 0.0f);
+        float flags = static_cast<float>(static_cast<int>(fk::MAT_FLAG_WORLD_UV) | (isNear ? static_cast<int>(fk::MAT_FLAG_CUTAWAY) : 0));
 
         for (int i = 0; i < len; ++i) {
             float coord = (horiz ? fk::ROOM_MIN_X : fk::ROOM_MIN_Z) + (i + 0.5f) * fk::TILE_SIZE;
