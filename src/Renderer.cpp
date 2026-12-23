@@ -1399,7 +1399,7 @@ void FrankensteinApp::updateFrameUBO(uint32_t frameIdx) {
     float halfW = halfH * aspect;
 
     glm::mat4 view = glm::lookAt(camPos, target, glm::vec3(0.0f, 1.0f, 0.0f));
-    glm::mat4 proj = glm::orthoRH_ZO(-halfW, halfW, -halfH, halfH, 1.0f, 65.0f);
+    glm::mat4 proj = glm::orthoRH(-halfW, halfW, -halfH, halfH, 1.0f, 65.0f);
     proj[1][1] *= -1.0f;
 
     glm::vec3 refCamPos(camPos.x, -camPos.y, camPos.z);
@@ -1410,7 +1410,7 @@ void FrankensteinApp::updateFrameUBO(uint32_t frameIdx) {
     // Moon shines from open South-East side across room onto floor & North/West brick walls
     glm::vec3 moonDir = glm::normalize(glm::vec3(0.56f, 0.74f, 0.36f));
     glm::mat4 lView = glm::lookAt(moonDir * 24.0f, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-    glm::mat4 lProj = glm::orthoRH_ZO(-12.0f, 12.0f, -12.0f, 12.0f, 2.0f, 48.0f);
+    glm::mat4 lProj = glm::orthoRH(-12.0f, 12.0f, -12.0f, 12.0f, 2.0f, 48.0f);
     lProj[1][1] *= -1.0f;
 
     currentUBO = {};
@@ -1505,7 +1505,7 @@ void FrankensteinApp::updateFrameUBO(uint32_t frameIdx) {
     memcpy(reflectUBOs[frameIdx].mapped, &reflectUBO, sizeof(fk::FrameUBO));
 
     if (psRad > 0.1f) {
-        glm::mat4 pProj = glm::perspectiveRH_ZO(glm::half_pi<float>(), 1.0f, 0.12f, psRad);
+        glm::mat4 pProj = glm::perspectiveRH(glm::half_pi<float>(), 1.0f, 0.12f, psRad);
         const std::array<glm::vec3, 6> dirs = {
             glm::vec3( 1, 0, 0), glm::vec3(-1, 0, 0),
             glm::vec3( 0, 1, 0), glm::vec3( 0,-1, 0),
