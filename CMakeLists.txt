@@ -124,7 +124,7 @@ foreach(SHADER ${SHADER_SOURCES})
         add_custom_command(
             OUTPUT "${OUT}"
             COMMAND ${CMAKE_COMMAND} -E make_directory "${SPV_DIR}"
-            COMMAND "${GLSLC}" --target-env=vulkan1.3 "${SHADER}" -o "${OUT}"
+            COMMAND "${GLSLC}" --target-env=vulkan1.0 "${SHADER}" -o "${OUT}"
             DEPENDS "${SHADER}"
             COMMENT "Compiling shader ${FNAME} (glslc)"
         )

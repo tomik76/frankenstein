@@ -1,3 +1,260 @@
+Oto oba **kompletne, gotowe do podmiany pliki** (już ze wszystkimi poprawkami: `#pragma once`, `orthoRH`/`perspectiveRH`, `flags`, `glm::vec3`, `pipelineLayoutCreateInfo(0u)`, bez `ImGuiWindowFlags_NoDecoration` i na czystym **Vulkan 1.0** pod GTX 760M).
+
+---
+
+### 1. `src/Renderer.h`
+```cpp
+#pragma once
+
+#include "vulkanexamplebase.h"
+#include "GameTypes.h"
+#include "ProceduralTextures.h"
+#include "ProceduralMeshes.h"
+#include "GameLogic.h"
+
+#include <array>
+#include <vector>
+#include <string>
+
+namespace fk {
+
+struct GPUMesh {
+    vks::Buffer vertexBuffer{};
+    vks::Buffer indexBuffer{};
+    uint32_t indexCount = 0;
+};
+
+struct RenderTarget {
+    VkImage image = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    uint32_t width = 0;
+    uint32_t height = 0;
+};
+
+struct TextureArrayGPU {
+    VkImage image = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    VkFormat format = VK_FORMAT_UNDEFINED;
+};
+
+struct CubemapTarget {
+    VkImage image = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkImageView cubeView = VK_NULL_HANDLE;
+    std::array<VkImageView, 6> faceViews{};
+    std::array<VkFramebuffer, 6> faceFBs{};
+    uint32_t size = 0;
+};
+
+struct PointFaceUBO {
+    glm::mat4 faceViewProj;
+    glm::vec4 lightPosRadius;
+};
+
+struct DrawCallItem {
+    MeshId mesh = MESH_UNIT_CUBE;
+    ObjectPushConstants pc{};
+    bool castsShadow = true;
+    bool inReflection = true;
+};
+
+struct VolumetricItem {
+    VolumetricPushConstants pc{};
+};
+
+} // namespace fk
+
+class FrankensteinApp : public VulkanExampleBase {
+public:
+    FrankensteinApp();
+    ~FrankensteinApp() override;
+
+    void getEnabledFeatures() override;
+    void prepare() override;
+    void render() override;
+    void windowResized() override;
+    void keyPressed(uint32_t keyCode) override;
+
+private:
+    fk::GameState game;
+    fk::GameLogic logic;
+    fk::InputState pendingInput;
+    bool uiInitialized = false;
+
+    std::array<fk::GPUMesh, fk::MESH_COUNT> meshes{};
+    fk::TextureArrayGPU albedoArray{};
+    fk::TextureArrayGPU normalArray{};
+    fk::TextureArrayGPU ormArray{};
+    fk::RenderTarget dummyBlackTex{};
+    VkSampler pbrSampler = VK_NULL_HANDLE;
+    VkSampler shadowSampler = VK_NULL_HANDLE;
+    VkSampler linearClampSampler = VK_NULL_HANDLE;
+
+    // Per-frame dynamic buffers
+    std::array<vks::Buffer, maxConcurrentFrames> frameUBOs{};
+    std::array<vks::Buffer, maxConcurrentFrames> reflectUBOs{};
+    std::array<std::array<vks::Buffer, 6>, maxConcurrentFrames> pointFaceUBOs{};
+    std::array<vks::Buffer, maxConcurrentFrames> fireBuffers{};
+    std::array<vks::Buffer, maxConcurrentFrames> particleBuffers{};
+    std::array<vks::Buffer, maxConcurrentFrames> lightningBuffers{};
+
+    // Render targets & render passes
+    fk::RenderTarget shadowRT{};
+    VkRenderPass shadowRenderPass = VK_NULL_HANDLE;
+    VkFramebuffer shadowFB = VK_NULL_HANDLE;
+
+    fk::CubemapTarget pointShadowRT{};
+    VkRenderPass pointShadowRenderPass = VK_NULL_HANDLE;
+
+    fk::RenderTarget prepassDepthRT{};
+    fk::RenderTarget prepassNormalRT{};
+    VkRenderPass prepassRenderPass = VK_NULL_HANDLE;
+    VkFramebuffer prepassFB = VK_NULL_HANDLE;
+
+    fk::RenderTarget ssaoRT{};
+    fk::RenderTarget ssaoBlurART{};
+    fk::RenderTarget ssaoBlurBRT{};
+    VkRenderPass ssaoRenderPass = VK_NULL_HANDLE;
+    VkFramebuffer ssaoFB = VK_NULL_HANDLE;
+    VkFramebuffer ssaoBlurAFB = VK_NULL_HANDLE;
+    VkFramebuffer ssaoBlurBFB = VK_NULL_HANDLE;
+    uint32_t ssaoWidth = 1;
+    uint32_t ssaoHeight = 1;
+
+    fk::RenderTarget reflectColorRT{};
+    fk::RenderTarget reflectDepthRT{};
+    VkRenderPass reflectRenderPass = VK_NULL_HANDLE;
+    VkFramebuffer reflectFB = VK_NULL_HANDLE;
+    uint32_t reflectWidth = 1;
+    uint32_t reflectHeight = 1;
+
+    fk::RenderTarget hdrColorRT{};
+    fk::RenderTarget hdrDepthRT{};
+    VkRenderPass hdrRenderPass = VK_NULL_HANDLE;
+    VkFramebuffer hdrFB = VK_NULL_HANDLE;
+
+    std::array<fk::RenderTarget, fk::BLOOM_MIP_COUNT> bloomMips{};
+    std::array<VkFramebuffer, fk::BLOOM_MIP_COUNT> bloomFBs{};
+    VkRenderPass bloomDownRenderPass = VK_NULL_HANDLE;
+    VkRenderPass bloomUpRenderPass = VK_NULL_HANDLE;
+
+    // Descriptor pool, layouts & sets
+    VkDescriptorPool gameDescPool = VK_NULL_HANDLE;
+
+    VkDescriptorSetLayout sceneSetLayout = VK_NULL_HANDLE;
+    std::array<VkDescriptorSet, maxConcurrentFrames> sceneDescSets{};
+    std::array<VkDescriptorSet, maxConcurrentFrames> reflectDescSets{};
+
+    VkDescriptorSetLayout pointFaceSetLayout = VK_NULL_HANDLE;
+    std::array<std::array<VkDescriptorSet, 6>, maxConcurrentFrames> pointFaceDescSets{};
+
+    VkDescriptorSetLayout ssaoSetLayout = VK_NULL_HANDLE;
+    std::array<VkDescriptorSet, maxConcurrentFrames> ssaoDescSets{};
+
+    VkDescriptorSetLayout ssaoBlurSetLayout = VK_NULL_HANDLE;
+    VkDescriptorSet ssaoBlurADescSet = VK_NULL_HANDLE;
+    VkDescriptorSet ssaoBlurBDescSet = VK_NULL_HANDLE;
+
+    VkDescriptorSetLayout volSetLayout = VK_NULL_HANDLE;
+    std::array<VkDescriptorSet, maxConcurrentFrames> volDescSets{};
+
+    VkDescriptorSetLayout tex1SetLayout = VK_NULL_HANDLE;
+    VkDescriptorSet bloomSrcHDRSet = VK_NULL_HANDLE;
+    std::array<VkDescriptorSet, fk::BLOOM_MIP_COUNT> bloomMipSets{};
+
+    VkDescriptorSetLayout postSetLayout = VK_NULL_HANDLE;
+    VkDescriptorSet postDescSet = VK_NULL_HANDLE;
+
+    // Pipeline layouts & pipelines
+    VkPipelineLayout pbrPipeLayout = VK_NULL_HANDLE;
+    VkPipeline shadowPipeline = VK_NULL_HANDLE;
+    VkPipeline prepassPipeline = VK_NULL_HANDLE;
+    VkPipeline pbrOpaquePipeline = VK_NULL_HANDLE;
+    VkPipeline pbrAlphaPipeline = VK_NULL_HANDLE;
+    VkPipeline reflectOpaquePipeline = VK_NULL_HANDLE;
+    VkPipeline reflectAlphaPipeline = VK_NULL_HANDLE;
+
+    VkPipelineLayout pointShadowPipeLayout = VK_NULL_HANDLE;
+    VkPipeline pointShadowPipeline = VK_NULL_HANDLE;
+
+    VkPipelineLayout ssaoPipeLayout = VK_NULL_HANDLE;
+    VkPipeline ssaoPipeline = VK_NULL_HANDLE;
+
+    VkPipelineLayout ssaoBlurPipeLayout = VK_NULL_HANDLE;
+    VkPipeline ssaoBlurPipeline = VK_NULL_HANDLE;
+
+    VkPipelineLayout skyPipeLayout = VK_NULL_HANDLE;
+    VkPipeline skyPipeline = VK_NULL_HANDLE;
+    VkPipeline reflectSkyPipeline = VK_NULL_HANDLE;
+
+    VkPipelineLayout volPipeLayout = VK_NULL_HANDLE;
+    VkPipeline volPipeline = VK_NULL_HANDLE;
+
+    VkPipeline firePipeline = VK_NULL_HANDLE;
+    VkPipeline reflectFirePipeline = VK_NULL_HANDLE;
+
+    VkPipelineLayout billboardPipeLayout = VK_NULL_HANDLE;
+    VkPipeline particlePipeline = VK_NULL_HANDLE;
+    VkPipeline lightningPipeline = VK_NULL_HANDLE;
+    VkPipeline reflectLightningPipeline = VK_NULL_HANDLE;
+
+    VkPipelineLayout bloomPipeLayout = VK_NULL_HANDLE;
+    VkPipeline bloomDownPipeline = VK_NULL_HANDLE;
+    VkPipeline bloomUpPipeline = VK_NULL_HANDLE;
+
+    VkPipelineLayout postPipeLayout = VK_NULL_HANDLE;
+    VkPipeline postPipeline = VK_NULL_HANDLE;
+
+    // Per-frame draw lists
+    std::vector<fk::DrawCallItem> opaqueDraws;
+    std::vector<fk::DrawCallItem> alphaDraws;
+    std::vector<fk::FireInstance> fireInstances;
+    std::vector<fk::VolumetricItem> volItems;
+    fk::FrameUBO currentUBO{};
+    fk::FrameUBO reflectUBO{};
+
+    // Setup helpers
+    void createSamplers();
+    void createDummyTexture();
+    void uploadProceduralTextures();
+    void uploadProceduralMeshes();
+    void createDynamicBuffers();
+    void createRenderPasses();
+    void createStaticTargets();
+    void createOffscreenTargets();
+    void destroyOffscreenTargets();
+    void createFramebuffers();
+    void createDescriptors();
+    void updateOffscreenDescriptors();
+    void createPipelines();
+    void initGameUI();
+
+    void createImage2D(fk::RenderTarget& rt, uint32_t w, uint32_t h, VkFormat fmt, VkImageUsageFlags usage, VkImageAspectFlags aspect);
+    void destroyRenderTarget(fk::RenderTarget& rt);
+    void createTextureArray(fk::TextureArrayGPU& tex, const void* data, VkDeviceSize dataSize, uint32_t w, uint32_t h, uint32_t layers, VkFormat fmt);
+    void destroyTextureArray(fk::TextureArrayGPU& tex);
+    void transitionImage(VkCommandBuffer cmd, VkImage img, VkImageAspectFlags aspect,
+                         VkImageLayout oldLayout, VkImageLayout newLayout,
+                         VkPipelineStageFlags srcStage, VkAccessFlags srcAccess,
+                         VkPipelineStageFlags dstStage, VkAccessFlags dstAccess,
+                         uint32_t layerCount = 1);
+    VkPipelineShaderStageCreateInfo loadGameShader(const std::string& filename, VkShaderStageFlagBits stage);
+
+    void gatherInput(fk::InputState& in);
+    void buildSceneDraws();
+    void updateFrameUBO(uint32_t frameIdx);
+    void recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx);
+    void updateGameHUD();
+};
+```
+
+---
+
+### 2. `src/Renderer.cpp`
+```cpp
 #include "Renderer.h"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -56,16 +313,11 @@ inline fk::ObjectPushConstants withFlag(fk::ObjectPushConstants pc, float flagBi
 FrankensteinApp::FrankensteinApp() : VulkanExampleBase() {
     title = "Bride of Frankenstein";
     name = "frankenstein";
-    apiVersion = VK_API_VERSION_1_3;
+    apiVersion = VK_API_VERSION_1_0;
     settings.overlay = false;
     settings.vsync = true;
     width = 1280;
     height = 720;
-
-    enabledVk13Features = {};
-    enabledVk13Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
-    enabledVk13Features.synchronization2 = VK_TRUE;
-    deviceCreatepNextChain = &enabledVk13Features;
 
     logic.init(game);
 }
@@ -183,18 +435,16 @@ void FrankensteinApp::getEnabledFeatures() {
     if (deviceFeatures.depthBiasClamp) enabledFeatures.depthBiasClamp = VK_TRUE;
 }
 
-void FrankensteinApp::transitionImage2(
+void FrankensteinApp::transitionImage(
     VkCommandBuffer cmd, VkImage img, VkImageAspectFlags aspect,
     VkImageLayout oldLayout, VkImageLayout newLayout,
-    VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
-    VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess,
+    VkPipelineStageFlags srcStage, VkAccessFlags srcAccess,
+    VkPipelineStageFlags dstStage, VkAccessFlags dstAccess,
     uint32_t layerCount)
 {
-    VkImageMemoryBarrier2 barrier{};
-    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-    barrier.srcStageMask = srcStage;
+    VkImageMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     barrier.srcAccessMask = srcAccess;
-    barrier.dstStageMask = dstStage;
     barrier.dstAccessMask = dstAccess;
     barrier.oldLayout = oldLayout;
     barrier.newLayout = newLayout;
@@ -202,12 +452,7 @@ void FrankensteinApp::transitionImage2(
     barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.image = img;
     barrier.subresourceRange = { aspect, 0, 1, 0, layerCount };
-
-    VkDependencyInfo dep{};
-    dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-    dep.imageMemoryBarrierCount = 1;
-    dep.pImageMemoryBarriers = &barrier;
-    vkCmdPipelineBarrier2(cmd, &dep);
+    vkCmdPipelineBarrier(cmd, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
 }
 
 void FrankensteinApp::createImage2D(fk::RenderTarget& rt, uint32_t w, uint32_t h, VkFormat fmt, VkImageUsageFlags usage, VkImageAspectFlags aspect) {
@@ -258,17 +503,17 @@ void FrankensteinApp::createDummyTexture() {
         VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
 
     VkCommandBuffer cmd = vulkanDevice->createCommandBuffer(VK_COMMAND_BUFFER_LEVEL_PRIMARY, true);
-    transitionImage2(cmd, dummyBlackTex.image, VK_IMAGE_ASPECT_COLOR_BIT,
+    transitionImage(cmd, dummyBlackTex.image, VK_IMAGE_ASPECT_COLOR_BIT,
         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        VK_PIPELINE_STAGE_2_NONE, 0,
-        VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
+        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
     VkClearColorValue zero{};
     VkImageSubresourceRange range{ VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
     vkCmdClearColorImage(cmd, dummyBlackTex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
-    transitionImage2(cmd, dummyBlackTex.image, VK_IMAGE_ASPECT_COLOR_BIT,
+    transitionImage(cmd, dummyBlackTex.image, VK_IMAGE_ASPECT_COLOR_BIT,
         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-        VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
     vulkanDevice->flushCommandBuffer(cmd, queue, true);
 }
 
@@ -305,10 +550,10 @@ void FrankensteinApp::createTextureArray(fk::TextureArrayGPU& tex, const void* d
     VK_CHECK_RESULT(vkBindImageMemory(device, tex.image, tex.memory, 0));
 
     VkCommandBuffer cmd = vulkanDevice->createCommandBuffer(VK_COMMAND_BUFFER_LEVEL_PRIMARY, true);
-    transitionImage2(cmd, tex.image, VK_IMAGE_ASPECT_COLOR_BIT,
+    transitionImage(cmd, tex.image, VK_IMAGE_ASPECT_COLOR_BIT,
         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        VK_PIPELINE_STAGE_2_NONE, 0,
-        VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
+        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
         layers);
 
     std::vector<VkBufferImageCopy> regions(layers);
@@ -322,10 +567,10 @@ void FrankensteinApp::createTextureArray(fk::TextureArrayGPU& tex, const void* d
     vkCmdCopyBufferToImage(cmd, staging.buffer, tex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
         static_cast<uint32_t>(regions.size()), regions.data());
 
-    transitionImage2(cmd, tex.image, VK_IMAGE_ASPECT_COLOR_BIT,
+    transitionImage(cmd, tex.image, VK_IMAGE_ASPECT_COLOR_BIT,
         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-        VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT,
         layers);
 
     vulkanDevice->flushCommandBuffer(cmd, queue, true);
@@ -1647,7 +1892,6 @@ void FrankensteinApp::buildSceneDraws() {
                         glm::vec4(0.76f, 0.72f, 0.68f, 1.0f), glm::vec4(0.14f, 0.10f, 0.05f, fk::TEX_CRYPT_STONE), 1.0f, 0.0f, 1.0f, fk::MAT_FLAG_WORLD_UV, 0.02f, 0.25f),
                     !isNear, !isNear });
             } else if (door.state == fk::DoorState::Open) {
-                // Carved stone threshold step (NO ugly flat cyan ovals!)
                 opaqueDraws.push_back({ fk::MESH_THRESHOLD_STEP,
                     makePC(makeTransform(dp, wallYaw), glm::vec4(0.86f, 0.86f, 0.92f, 1.0f), glm::vec4(0.06f, 0.08f, 0.14f, fk::TEX_FLAGSTONE), 0.72f, 0.0f, 1.0f, fk::MAT_FLAG_WORLD_UV, 0.0f, 0.28f),
                     false, true });
@@ -1691,7 +1935,6 @@ void FrankensteinApp::buildSceneDraws() {
                 opaqueDraws.push_back({ fk::MESH_BUTTRESS, makePC(m, {0.74f,0.76f,0.84f,1}, {0,0,0,fk::TEX_GOTHIC_BRICK}, 0.90f, 0.0f) });
                 break;
             case fk::PropType::Candelabra:
-                // Dark tarnished wrought iron stand + SSS ivory wax candles + 3 volumetric flames!
                 opaqueDraws.push_back({ fk::MESH_CANDELABRA_STAND, makePC(m, {0.65f,0.60f,0.55f,1}, {0,0,0,fk::TEX_WROUGHT_IRON}, 0.42f, 0.90f) });
                 opaqueDraws.push_back({ fk::MESH_CANDELABRA_WAX,   makePC(m, {0.98f,0.92f,0.78f,1}, {0.22f,0.12f,0.02f,fk::TEX_WAX}, 0.35f, 0.0f, 1.0f, fk::MAT_FLAG_SSS) });
                 addFlame(pr.pos + glm::vec3(-0.34f * pr.scale.x, 1.91f * pr.scale.y, 0.0f), 0.16f, 0.36f, pr.pos.x * 1.7f + 0.3f, 1.35f);
@@ -1863,7 +2106,6 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
     const fk::RoomData& r = logic.activeRoom(game);
     VkDeviceSize zero = 0;
 
-    // Upload per-frame instanced VFX buffers once before render passes
     uint32_t fCount = static_cast<uint32_t>(std::min<size_t>(fireInstances.size(), fk::MAX_FIRE_FLAMES));
     if (fCount > 0) memcpy(fireBuffers[frameIdx].mapped, fireInstances.data(), fCount * sizeof(fk::FireInstance));
 
@@ -1873,9 +2115,7 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
     uint32_t lCount = static_cast<uint32_t>(std::min<size_t>(game.lightningVerts.size(), fk::MAX_LIGHTNING_VERTS));
     if (lCount > 0) memcpy(lightningBuffers[frameIdx].mapped, game.lightningVerts.data(), lCount * sizeof(fk::LightningVertex));
 
-    // ------------------------------------------------------------------------
     // PASS 1: 2048x2048 Directional Moonlight Shadow Map
-    // ------------------------------------------------------------------------
     {
         VkClearValue shClear{};
         shClear.depthStencil = { 1.0f, 0 };
@@ -1907,9 +2147,7 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
         vkCmdEndRenderPass(cmd);
     }
 
-    // ------------------------------------------------------------------------
     // PASS 2: 512x512x6 Omnidirectional Point-Light Cubemap Shadow
-    // ------------------------------------------------------------------------
     {
         VkClearValue shClear{};
         shClear.depthStencil = { 1.0f, 0 };
@@ -1946,9 +2184,7 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
         }
     }
 
-    // ------------------------------------------------------------------------
     // PASS 3: Depth + View-Normal Prepass
-    // ------------------------------------------------------------------------
     {
         std::array<VkClearValue, 2> clears{};
         clears[0].color = { {0.0f, 0.0f, 1.0f, 1.0f} };
@@ -1979,9 +2215,7 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
         vkCmdEndRenderPass(cmd);
     }
 
-    // ------------------------------------------------------------------------
     // PASS 4: Half-Res Hemisphere SSAO + Bilateral H/V Blur
-    // ------------------------------------------------------------------------
     {
         VkViewport vp = vks::initializers::viewport(float(ssaoWidth), float(ssaoHeight), 0.0f, 1.0f);
         VkRect2D sc = vks::initializers::rect2D(ssaoWidth, ssaoHeight, 0, 0);
@@ -2021,9 +2255,7 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
         vkCmdEndRenderPass(cmd);
     }
 
-    // ------------------------------------------------------------------------
     // PASS 5: Half-Res Planar Mirror Reflection (across y = 0)
-    // ------------------------------------------------------------------------
     {
         std::array<VkClearValue, 2> clears{};
         clears[0].color = { {0.008f, 0.010f, 0.022f, 1.0f} };
@@ -2089,9 +2321,7 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
         vkCmdEndRenderPass(cmd);
     }
 
-    // ------------------------------------------------------------------------
-    // PASS 6: Main HDR Scene (Sky + PBR + Reflections + Volumetrics + Fire + VFX)
-    // ------------------------------------------------------------------------
+    // PASS 6: Main HDR Scene
     {
         std::array<VkClearValue, 2> clears{};
         clears[0].color = { {0.005f, 0.006f, 0.015f, 1.0f} };
@@ -2173,9 +2403,7 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
         vkCmdEndRenderPass(cmd);
     }
 
-    // ------------------------------------------------------------------------
     // PASS 7: 5-Mip Dual-Kawase / Tent-Filter HDR Bloom Pyramid
-    // ------------------------------------------------------------------------
     {
         for (uint32_t m = 0; m < fk::BLOOM_MIP_COUNT; ++m) {
             const auto& dst = bloomMips[m];
@@ -2204,10 +2432,10 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
         for (int m = static_cast<int>(fk::BLOOM_MIP_COUNT) - 2; m >= 0; --m) {
             const auto& dst = bloomMips[m];
             const auto& src = bloomMips[m + 1];
-            transitionImage2(cmd, dst.image, VK_IMAGE_ASPECT_COLOR_BIT,
+            transitionImage(cmd, dst.image, VK_IMAGE_ASPECT_COLOR_BIT,
                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT,
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
 
             VkViewport vp = vks::initializers::viewport(float(dst.width), float(dst.height), 0.0f, 1.0f);
             VkRect2D sc = vks::initializers::rect2D(dst.width, dst.height, 0, 0);
@@ -2227,9 +2455,7 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
         }
     }
 
-    // ------------------------------------------------------------------------
     // PASS 8: Swapchain Composite (ACES Filmic + Heartbeat + ImGui HUD)
-    // ------------------------------------------------------------------------
     {
         std::array<VkClearValue, 2> clears{};
         clears[0].color = { {0.0f, 0.0f, 0.0f, 1.0f} };

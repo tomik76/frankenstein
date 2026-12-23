@@ -73,8 +73,6 @@ public:
     void keyPressed(uint32_t keyCode) override;
 
 private:
-    VkPhysicalDeviceVulkan13Features enabledVk13Features{};
-
     fk::GameState game;
     fk::GameLogic logic;
     fk::InputState pendingInput;
@@ -232,11 +230,11 @@ private:
     void destroyRenderTarget(fk::RenderTarget& rt);
     void createTextureArray(fk::TextureArrayGPU& tex, const void* data, VkDeviceSize dataSize, uint32_t w, uint32_t h, uint32_t layers, VkFormat fmt);
     void destroyTextureArray(fk::TextureArrayGPU& tex);
-    void transitionImage2(VkCommandBuffer cmd, VkImage img, VkImageAspectFlags aspect,
-                          VkImageLayout oldLayout, VkImageLayout newLayout,
-                          VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
-                          VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess,
-                          uint32_t layerCount = 1);
+    void transitionImage(VkCommandBuffer cmd, VkImage img, VkImageAspectFlags aspect,
+                         VkImageLayout oldLayout, VkImageLayout newLayout,
+                         VkPipelineStageFlags srcStage, VkAccessFlags srcAccess,
+                         VkPipelineStageFlags dstStage, VkAccessFlags dstAccess,
+                         uint32_t layerCount = 1);
     VkPipelineShaderStageCreateInfo loadGameShader(const std::string& filename, VkShaderStageFlagBits stage);
 
     void gatherInput(fk::InputState& in);
