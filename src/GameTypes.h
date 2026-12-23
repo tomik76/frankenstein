@@ -26,8 +26,8 @@ constexpr int ROOM_COUNT = GRID_W * GRID_H; // 36 rooms
 constexpr int ROOM_W = 14; // tiles along X (-7 .. +7)
 constexpr int ROOM_D = 12; // tiles along Z (-6 .. +6)
 constexpr float TILE_SIZE = 1.0f;
-constexpr float WALL_HEIGHT = 3.2f;
-constexpr float CUTAWAY_HEIGHT = 0.42f;
+constexpr float WALL_HEIGHT = 3.5f;
+constexpr float CUTAWAY_HEIGHT = 0.48f;
 constexpr float DOOR_HALF_W = 1.25f;
 
 constexpr float ROOM_MIN_X = -0.5f * ROOM_W * TILE_SIZE;
@@ -36,9 +36,12 @@ constexpr float ROOM_MIN_Z = -0.5f * ROOM_D * TILE_SIZE;
 constexpr float ROOM_MAX_Z =  0.5f * ROOM_D * TILE_SIZE;
 
 constexpr uint32_t MAX_GPU_LIGHTS = 16;
-constexpr uint32_t MAX_PARTICLES = 1536;
+constexpr uint32_t MAX_PARTICLES = 2048;
 constexpr uint32_t MAX_LIGHTNING_VERTS = 1024;
+constexpr uint32_t MAX_FIRE_FLAMES = 64;
 constexpr uint32_t SHADOW_MAP_SIZE = 2048;
+constexpr uint32_t POINT_SHADOW_SIZE = 512;
+constexpr uint32_t BLOOM_MIP_COUNT = 5;
 
 constexpr float BPM_BASE = 70.0f;
 constexpr float BPM_FATAL = 200.0f;
@@ -133,7 +136,14 @@ enum class PropType : uint8_t {
     SwitchConsole,
     Puddle,
     IronGate,
-    Moonbeam
+    Moonbeam,
+    Brazier,
+    Sarcophagus,
+    Rubble,
+    SkullPile,
+    Bookshelf,
+    ChainHang,
+    CrossBroken
 };
 
 enum class GamePhase : uint8_t {
@@ -157,7 +167,9 @@ enum TextureLayer : uint32_t {
     TEX_BONE_FLESH     = 9,
     TEX_FABRIC         = 10,
     TEX_EMISSIVE_GLASS = 11,
-    TEX_LAYER_COUNT    = 12
+    TEX_BARK           = 12,
+    TEX_WAX            = 13,
+    TEX_LAYER_COUNT    = 14
 };
 
 enum MeshId : uint32_t {
@@ -176,8 +188,9 @@ enum MeshId : uint32_t {
     MESH_SANCTUARY_ARCH,
     MESH_OPERATING_SLAB,
     MESH_TESLA_COIL,
-    MESH_CANDELABRA,
-    MESH_TORCH,
+    MESH_CANDELABRA_STAND,
+    MESH_CANDELABRA_WAX,
+    MESH_TORCH_STAND,
     MESH_CRATE,
     MESH_CELL_BARS,
     MESH_SWITCH_CONSOLE,
@@ -207,11 +220,21 @@ enum MeshId : uint32_t {
     MESH_ELIXIR,
     MESH_FUSE,
     MESH_UNIT_CUBE,
+    MESH_BRAZIER,
+    MESH_SARCOPHAGUS,
+    MESH_RUBBLE,
+    MESH_SKULL_PILE,
+    MESH_BOOKSHELF,
+    MESH_CHAIN_HANG,
+    MESH_CROSS_BROKEN,
+    MESH_THRESHOLD_STEP,
+    MESH_FENCE_SPIKES,
+    MESH_DIORAMA_SKIRT,
     MESH_COUNT
 };
 
 // ============================================================================
-// Helper Functions (inline, constexpr-friendly)
+// Helper Functions
 // ============================================================================
 inline glm::vec3 keyColorRGB(KeyColor c) {
     switch (c) {
@@ -322,7 +345,7 @@ struct WorldPickup {
     ItemType item = ItemType::None;
     glm::vec3 pos{0.0f};
     bool collected = false;
-    bool hiddenInGrave = false; // uncovered by digging associated grave
+    bool hiddenInGrave = false;
 };
 
 struct PropInstance {
@@ -332,7 +355,6 @@ struct PropInstance {
     glm::vec3 scale{1.0f};
     bool collides = true;
     float radius = 0.45f;
-    // Grave digging support
     bool isMarkedGrave = false;
     bool dug = false;
     ItemType graveLoot = ItemType::None;
@@ -358,7 +380,7 @@ struct LightDef {
     glm::vec3 color{1.0f};
     float intensity = 1.0f;
     float radius = 6.0f;
-    float flicker = 0.0f; // 0 = steady, >0 = flicker speed/strength
+    float flicker = 0.0f;
 };
 
 struct RoomData {
@@ -383,7 +405,6 @@ struct RoomData {
     PrisonerInfo prisoner;
 };
 
-// Runtime Enemy State
 struct EnemyEntity {
     EnemyType type = EnemyType::Ghost;
     glm::vec3 pos{0.0f};
@@ -411,10 +432,20 @@ struct ParticleVertex {
     glm::vec3 pos;
     float size;
     glm::vec4 color;
-    uint32_t kind; // 0=rain streak, 1=ember, 2=dust, 3=ectoplasm, 4=spark
+    uint32_t kind; // 0=rain, 1=ember, 2=dust, 3=ectoplasm, 4=spark, 5=splash ring, 6=smoke wisp
     float pad0, pad1, pad2;
 };
 static_assert(sizeof(ParticleVertex) == 48, "ParticleVertex must be 48 bytes");
+
+struct FireInstance {
+    glm::vec3 pos;
+    float width;
+    float height;
+    float seed;
+    float intensity;
+    float smokeAmt;
+};
+static_assert(sizeof(FireInstance) == 32, "FireInstance must be 32 bytes");
 
 struct LightningVertex {
     glm::vec3 pos;
@@ -429,50 +460,72 @@ struct GPULight {
 };
 static_assert(sizeof(GPULight) == 32, "GPULight must be 32 bytes");
 
-// std140 UBO bound at set 0, binding 0
+// std140 FrameUBO (1040 bytes exact)
 struct FrameUBO {
     glm::mat4 view;               // offset 0
     glm::mat4 proj;               // offset 64
-    glm::mat4 viewProj;           // offset 128
-    glm::mat4 lightViewProj;      // offset 192
-    glm::vec4 camPosTime;         // offset 256: xyz = camPos, w = totalTime
-    glm::vec4 moonDirIntensity;   // offset 272: xyz = dir to moon, w = moonlight intensity
-    glm::vec4 moonColorFlash;     // offset 288: xyz = moon color, w = lightning flash [0..1]
-    glm::vec4 ambientFogDensity;  // offset 304: xyz = ambient color, w = fog density
-    glm::vec4 fogColorDarkness;   // offset 320: xyz = fog color, w = room darkness [0..1]
-    glm::vec4 playerPosLamp;      // offset 336: xyz = player pos, w = hasLamp?1:0
-    glm::ivec4 counts;            // offset 352: x = lightCount, y = outdoor, z = sanctuaryActive, w = victoryActive
-    GPULight lights[MAX_GPU_LIGHTS]; // offset 368 (16 * 32 = 512 bytes)
+    glm::mat4 invProj;            // offset 128
+    glm::mat4 viewProj;           // offset 192
+    glm::mat4 lightViewProj;      // offset 256
+    glm::mat4 reflectViewProj;    // offset 320
+    glm::vec4 camPosTime;         // offset 384: xyz = camPos, w = totalTime
+    glm::vec4 screenParams;       // offset 400: x = w, y = h, z = 1/w, w = 1/h
+    glm::vec4 moonDirIntensity;   // offset 416: xyz = dir to moon, w = intensity
+    glm::vec4 moonColorFlash;     // offset 432: xyz = color, w = lightningFlash [0..1]
+    glm::vec4 ambientFogDensity;  // offset 448: xyz = ambient, w = fogDensity
+    glm::vec4 fogColorDarkness;   // offset 464: xyz = fogColor, w = darkness [0..1]
+    glm::vec4 playerPosLamp;      // offset 480: xyz = player pos, w = hasLamp?1:0
+    glm::vec4 pointShadowPosRad;  // offset 496: xyz = point shadow light pos, w = radius
+    glm::ivec4 counts;            // offset 512: x = lightCount, y = outdoor, z = sanctuary, w = victory
+    GPULight lights[MAX_GPU_LIGHTS]; // offset 528 (16 * 32 = 512 bytes)
 };
-static_assert(sizeof(FrameUBO) == 368 + 512, "FrameUBO std140 size mismatch");
+static_assert(sizeof(FrameUBO) == 528 + 512, "FrameUBO std140 size mismatch");
 
-// Push constant for PBR & Shadow draws (128 bytes — minimum guaranteed Vulkan limit!)
+// Push constant for PBR, Prepass & Shadow draws (128 bytes)
 struct ObjectPushConstants {
-    glm::mat4 model;          // offset 0  (64 bytes)
-    glm::vec4 baseColor;      // offset 64 (16 bytes): rgb tint, a = opacity
-    glm::vec4 emissiveLayer;  // offset 80 (16 bytes): rgb emissive, w = texture layer index
-    glm::vec4 matParams;      // offset 96 (16 bytes): x = roughnessMul, y = metallicMul, z = uvScale, w = flags
-    glm::vec4 extra;          // offset 112 (16 bytes): x = cutawayAlpha, y = rimStrength, z = puddleWetness, w = swayAmp
+    glm::mat4 model;          // offset 0
+    glm::vec4 baseColor;      // offset 64: rgb tint, a = opacity
+    glm::vec4 emissiveLayer;  // offset 80: rgb emissive, w = texture layer index
+    glm::vec4 matParams;      // offset 96: x = roughnessMul, y = metallicMul, z = uvScale, w = flags
+    glm::vec4 extra;          // offset 112: x = pomScale, y = rimStrength, z = wetness/sss, w = swayAmp
 };
 static_assert(sizeof(ObjectPushConstants) == 128, "ObjectPushConstants must be 128 bytes");
 
-// Flag bits in ObjectPushConstants::matParams.w
+// Flag bits in ObjectPushConstants::matParams.w (int bitmask)
 constexpr float MAT_FLAG_GHOST       = 1.0f;
-constexpr float MAT_FLAG_MOONBEAM    = 2.0f;
 constexpr float MAT_FLAG_PUDDLE      = 4.0f;
 constexpr float MAT_FLAG_CUTAWAY     = 8.0f;
 constexpr float MAT_FLAG_UNLIT       = 16.0f;
+constexpr float MAT_FLAG_WORLD_UV    = 32.0f;  // box-projected world-space tiling UVs (walls/floors)
+constexpr float MAT_FLAG_SSS         = 64.0f;  // wrap subsurface scattering (skin, wax, organs)
+constexpr float MAT_FLAG_VELVET      = 128.0f; // cloth sheen on Bride's gown
+constexpr float MAT_FLAG_CLIP_Y0     = 256.0f; // planar mirror clip y < -0.02
+
+// Push constant for Point-Light Cubemap Shadow pass (80 bytes)
+struct PointShadowPushConstants {
+    glm::mat4 faceViewProj;   // offset 0
+    glm::vec4 lightPosRadius; // offset 64: xyz = light pos, w = radius
+};
+static_assert(sizeof(PointShadowPushConstants) == 80, "PointShadowPushConstants must be 80 bytes");
 
 // Push constant for Post-process composite (32 bytes)
 struct PostPushConstants {
-    glm::vec4 params0; // x = bpmNorm [0..1], y = heartbeatPulse [0..1], z = lightningFlash, w = time
-    glm::vec4 params1; // x = exposure, y = bloomStrength, z = vignette, w = gameOverFade
+    glm::vec4 params0; // x = bpmNorm [0..1], y = heartbeatPulse, z = lightningFlash, w = time
+    glm::vec4 params1; // x = exposure (neg = apply sRGB), y = bloomStrength, z = vignette, w = gameOverFade
 };
 static_assert(sizeof(PostPushConstants) == 32, "PostPushConstants must be 32 bytes");
 
-// Push constant for Bloom blur (16 bytes)
+// Push constant for Bloom downsample / upsample (16 bytes)
+struct BloomPushConstants {
+    glm::vec2 texelSize;
+    float filterRadius;
+    float isFirstPass; // 1.0 = extract bright threshold + Karis average
+};
+static_assert(sizeof(BloomPushConstants) == 16, "BloomPushConstants must be 16 bytes");
+
+// Push constant for SSAO bilateral blur (16 bytes)
 struct BlurPushConstants {
-    glm::vec2 texelStep; // direction * (1/width, 1/height)
+    glm::vec2 texelStep;
     float radius;
     float pad;
 };
@@ -481,14 +534,21 @@ static_assert(sizeof(BlurPushConstants) == 16, "BlurPushConstants must be 16 byt
 // Push constant for Sky (32 bytes)
 struct SkyPushConstants {
     glm::vec4 params0; // x = time, y = lightningFlash, z = outdoor, w = victoryActive
-    glm::vec4 params1; // xyz = zenith/tint, w = rainIntensity
+    glm::vec4 params1; // x = brightness, y = isReflection, z = aspect, w = rainIntensity
 };
 static_assert(sizeof(SkyPushConstants) == 32, "SkyPushConstants must be 32 bytes");
 
-// Push constant for Particle / Lightning (64 bytes)
+// Push constant for Particle / Lightning / Fire (64 bytes)
 struct BillboardsPushConstants {
-    glm::mat4 viewProj; // 64 bytes
+    glm::mat4 viewProj;
 };
 static_assert(sizeof(BillboardsPushConstants) == 64, "BillboardsPushConstants must be 64 bytes");
+
+// Push constant for Volumetric Shafts & Ground Mist (32 bytes)
+struct VolumetricPushConstants {
+    glm::vec4 posRadius;  // xyz = center pos, w = radius
+    glm::vec4 colorMode;  // rgb = color, a = mode (0=moonbeam shaft, 1=ground mist)
+};
+static_assert(sizeof(VolumetricPushConstants) == 32, "VolumetricPushConstants must be 32 bytes");
 
 } // namespace fk

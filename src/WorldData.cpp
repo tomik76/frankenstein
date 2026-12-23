@@ -345,64 +345,80 @@ void WorldData::populateRoomAtmosphere() {
         RoomData& r = rooms[i];
 
         if (r.zone == ZoneType::Graveyard && !r.hasSanctuary) {
-            // Twisted trees in far corners + wet reflective puddles + iron gate accents
-            r.props.push_back({ PropType::DeadTree, glm::vec3(-5.2f, 0.0f, -4.1f), 0.4f * (i % 7), glm::vec3(1.05f), true, 0.55f });
+            // Twisted gnarled trees in far corners + wet reflective puddles + braziers + rubble + broken crosses
+            r.props.push_back({ PropType::DeadTree, glm::vec3(-5.1f, 0.0f, -4.0f), 0.4f * (i % 7), glm::vec3(1.12f), true, 0.55f });
             if (i % 2 == 0) {
-                r.props.push_back({ PropType::DeadTree, glm::vec3(5.3f, 0.0f, -3.9f), -0.6f * (i % 5), glm::vec3(0.9f), true, 0.5f });
+                r.props.push_back({ PropType::DeadTree, glm::vec3(5.2f, 0.0f, -3.8f), -0.6f * (i % 5), glm::vec3(0.95f), true, 0.5f });
             }
-            // Wet courtyard puddles
-            r.props.push_back({ PropType::Puddle, glm::vec3(-1.8f + (i % 3) * 0.8f, 0.015f, 1.4f), 0.0f, glm::vec3(2.4f, 1.0f, 1.7f), false, 0.0f });
-            if (i % 3 == 1) {
-                r.props.push_back({ PropType::Puddle, glm::vec3(2.6f, 0.015f, -1.8f), 0.5f, glm::vec3(1.8f, 1.0f, 1.4f), false, 0.0f });
+            r.props.push_back({ PropType::Puddle, glm::vec3(-1.6f + (i % 3) * 0.8f, 0.012f, 1.3f), 0.0f, glm::vec3(3.1f, 1.0f, 2.2f), false, 0.0f });
+            if (i % 3 != 0) {
+                r.props.push_back({ PropType::Puddle, glm::vec3(2.8f, 0.012f, -1.5f), 0.4f, glm::vec3(2.3f, 1.0f, 1.8f), false, 0.0f });
             }
-            // Subtle flickering gate lantern
-            r.props.push_back({ PropType::Candelabra, glm::vec3(3.6f, 0.0f, -3.9f), 0.0f, glm::vec3(0.95f), true, 0.35f });
-            r.lights.push_back({ glm::vec3(3.6f, 1.9f, -3.9f), glm::vec3(1.0f, 0.66f, 0.30f), 2.4f, 7.5f, 1.4f });
-            // Moonbeam shaft
-            r.props.push_back({ PropType::Moonbeam, glm::vec3(-1.0f, 0.0f, -0.5f), 0.0f, glm::vec3(1.0f), false, 0.0f });
+            // Warm flickering iron brazier casting real dancing shadows & golden reflections!
+            r.props.push_back({ PropType::Brazier, glm::vec3(3.4f, 0.0f, -3.5f), 0.0f, glm::vec3(1.0f), true, 0.45f });
+            r.lights.push_back({ glm::vec3(3.4f, 1.55f, -3.5f), glm::vec3(1.0f, 0.56f, 0.16f), 5.8f, 11.5f, 2.6f });
+            r.props.push_back({ PropType::Candelabra, glm::vec3(-3.3f, 0.0f, -3.9f), 0.0f, glm::vec3(1.0f), true, 0.35f });
+            r.lights.push_back({ glm::vec3(-3.3f, 2.05f, -3.9f), glm::vec3(1.0f, 0.62f, 0.24f), 3.2f, 8.5f, 1.8f });
+            // Dense graveyard set dressing
+            r.props.push_back({ PropType::Rubble, glm::vec3(-4.2f, 0.0f, 3.6f), 0.8f * (i % 4), glm::vec3(1.1f), false, 0.0f });
+            r.props.push_back({ PropType::CrossBroken, glm::vec3(4.6f, 0.0f, 2.6f), -0.35f, glm::vec3(1.0f), true, 0.35f });
+            if (i % 2 == 1) {
+                r.props.push_back({ PropType::SkullPile, glm::vec3(-3.6f, 0.0f, -2.5f), 0.5f, glm::vec3(1.0f), false, 0.0f });
+            }
+            r.props.push_back({ PropType::Moonbeam, glm::vec3(-0.8f, 0.0f, -0.4f), 0.0f, glm::vec3(1.05f), false, 0.0f });
         } else if (r.zone == ZoneType::Castle) {
-            // Gothic pillars & warm amber torches/candelabras
             r.props.push_back({ PropType::Pillar, glm::vec3(-5.0f, 0.0f, -4.0f), 0.0f, glm::vec3(1.0f), true, 0.5f });
             r.props.push_back({ PropType::Pillar, glm::vec3( 5.0f, 0.0f, -4.0f), 0.0f, glm::vec3(1.0f), true, 0.5f });
-            r.props.push_back({ PropType::Torch, glm::vec3(-4.0f, 2.0f, ROOM_MIN_Z + 0.35f), 0.0f, glm::vec3(1.0f), false, 0.0f });
-            r.props.push_back({ PropType::Torch, glm::vec3( 4.0f, 2.0f, ROOM_MIN_Z + 0.35f), 0.0f, glm::vec3(1.0f), false, 0.0f });
-            r.lights.push_back({ glm::vec3(-4.0f, 2.35f, ROOM_MIN_Z + 0.8f), glm::vec3(1.0f, 0.58f, 0.22f), 3.4f, 8.8f, 2.2f });
-            r.lights.push_back({ glm::vec3( 4.0f, 2.35f, ROOM_MIN_Z + 0.8f), glm::vec3(1.0f, 0.58f, 0.22f), 3.4f, 8.8f, 2.5f });
+            r.props.push_back({ PropType::Torch, glm::vec3(-4.0f, 2.0f, ROOM_MIN_Z + 0.36f), 0.0f, glm::vec3(1.0f), false, 0.0f });
+            r.props.push_back({ PropType::Torch, glm::vec3( 4.0f, 2.0f, ROOM_MIN_Z + 0.36f), 0.0f, glm::vec3(1.0f), false, 0.0f });
+            r.lights.push_back({ glm::vec3(-4.0f, 2.55f, ROOM_MIN_Z + 0.85f), glm::vec3(1.0f, 0.54f, 0.16f), 4.8f, 10.5f, 2.4f });
+            r.lights.push_back({ glm::vec3( 4.0f, 2.55f, ROOM_MIN_Z + 0.85f), glm::vec3(1.0f, 0.54f, 0.16f), 4.8f, 10.5f, 2.7f });
+            r.props.push_back({ PropType::Candelabra, glm::vec3(0.0f, 0.0f, -4.2f), 0.0f, glm::vec3(1.05f), true, 0.35f });
+            r.lights.push_back({ glm::vec3(0.0f, 2.15f, -4.2f), glm::vec3(1.0f, 0.62f, 0.24f), 4.2f, 9.5f, 2.0f });
+            r.props.push_back({ PropType::Bookshelf, glm::vec3(-5.8f, 0.0f, -2.0f), glm::half_pi<float>(), glm::vec3(1.0f), true, 0.65f });
+            r.props.push_back({ PropType::Rubble, glm::vec3(5.2f, 0.0f, 3.6f), 1.1f, glm::vec3(0.95f), false, 0.0f });
             if (i % 2 == 0) {
-                r.props.push_back({ PropType::Candelabra, glm::vec3(0.0f, 0.0f, -4.2f), 0.0f, glm::vec3(1.05f), true, 0.35f });
-                r.lights.push_back({ glm::vec3(0.0f, 1.95f, -4.2f), glm::vec3(1.0f, 0.72f, 0.34f), 2.8f, 8.0f, 1.8f });
+                r.props.push_back({ PropType::Brazier, glm::vec3(-3.6f, 0.0f, 3.2f), 0.0f, glm::vec3(0.92f), true, 0.42f });
+                r.lights.push_back({ glm::vec3(-3.6f, 1.48f, 3.2f), glm::vec3(1.0f, 0.52f, 0.14f), 4.4f, 9.5f, 2.8f });
             }
             if (r.id == roomId(3, 2) || r.id == roomId(4, 2) || r.id == roomId(3, 1)) {
                 r.props.push_back({ PropType::Crate, glm::vec3(-4.8f, 0.0f, 3.0f), 0.1f, glm::vec3(1.05f), true, 0.55f });
+                r.props.push_back({ PropType::Bookshelf, glm::vec3(5.8f, 0.0f, -2.0f), -glm::half_pi<float>(), glm::vec3(1.0f), true, 0.65f });
             }
         } else if (r.zone == ZoneType::Crypt) {
-            // Very moody dark crypt — small dim cyan/amber sconce so room isn't pure flat black without lamp
             r.props.push_back({ PropType::Pillar, glm::vec3(-4.9f, 0.0f, -3.9f), 0.0f, glm::vec3(1.0f), true, 0.5f });
-            r.props.push_back({ PropType::Torch, glm::vec3(-3.5f, 1.9f, ROOM_MIN_Z + 0.35f), 0.0f, glm::vec3(0.95f), false, 0.0f });
-            r.lights.push_back({ glm::vec3(-3.5f, 2.25f, ROOM_MIN_Z + 0.8f), glm::vec3(0.32f, 0.65f, 0.58f), 1.3f, 5.2f, 1.6f });
-            r.props.push_back({ PropType::Puddle, glm::vec3(-0.8f, 0.015f, 0.8f), 0.3f, glm::vec3(2.1f, 1.0f, 1.5f), false, 0.0f });
+            r.props.push_back({ PropType::Sarcophagus, glm::vec3(4.5f, 0.0f, -3.4f), 0.0f, glm::vec3(0.95f), true, 0.95f });
+            r.props.push_back({ PropType::ChainHang, glm::vec3(-3.2f, 0.0f, -4.6f), 0.0f, glm::vec3(1.0f), false, 0.0f });
+            r.props.push_back({ PropType::ChainHang, glm::vec3( 2.8f, 0.0f, -4.6f), 0.4f, glm::vec3(1.0f), false, 0.0f });
+            r.props.push_back({ PropType::SkullPile, glm::vec3(-4.2f, 0.0f, 2.8f), 0.3f, glm::vec3(1.1f), false, 0.0f });
+            r.props.push_back({ PropType::Torch, glm::vec3(-3.5f, 1.9f, ROOM_MIN_Z + 0.36f), 0.0f, glm::vec3(0.95f), false, 0.0f });
+            r.lights.push_back({ glm::vec3(-3.5f, 2.40f, ROOM_MIN_Z + 0.85f), glm::vec3(0.28f, 0.72f, 0.62f), 1.9f, 6.2f, 1.8f });
+            r.props.push_back({ PropType::Puddle, glm::vec3(-0.8f, 0.012f, 0.8f), 0.3f, glm::vec3(2.8f, 1.0f, 2.0f), false, 0.0f });
         } else if (r.zone == ZoneType::TowerLab) {
             if (r.hasFrankieSlab) {
-                // High-drama violet/cyan Tesla lighting + warm lab accents
-                r.lights.push_back({ glm::vec3(-4.4f, 3.1f, -3.2f), glm::vec3(0.62f, 0.42f, 1.0f), 5.0f, 11.0f, 5.0f });
-                r.lights.push_back({ glm::vec3( 4.4f, 3.1f, -3.2f), glm::vec3(0.45f, 0.72f, 1.0f), 5.0f, 11.0f, 4.5f });
-                r.lights.push_back({ glm::vec3( 0.0f, 2.8f, -1.0f), glm::vec3(0.75f, 0.88f, 1.0f), 3.6f, 9.0f,  0.8f });
-                r.props.push_back({ PropType::Moonbeam, glm::vec3(0.0f, 0.0f, -1.0f), 0.0f, glm::vec3(1.3f), false, 0.0f });
+                r.lights.push_back({ glm::vec3(-4.4f, 3.2f, -3.2f), glm::vec3(0.62f, 0.42f, 1.0f), 6.2f, 12.0f, 5.2f });
+                r.lights.push_back({ glm::vec3( 4.4f, 3.2f, -3.2f), glm::vec3(0.45f, 0.72f, 1.0f), 6.2f, 12.0f, 4.8f });
+                r.lights.push_back({ glm::vec3( 0.0f, 3.0f, -1.0f), glm::vec3(0.75f, 0.88f, 1.0f), 4.2f, 10.0f, 0.8f });
+                r.props.push_back({ PropType::Moonbeam, glm::vec3(0.0f, 0.0f, -1.0f), 0.0f, glm::vec3(1.25f), false, 0.0f });
+                r.props.push_back({ PropType::Puddle, glm::vec3(0.0f, 0.012f, 2.2f), 0.0f, glm::vec3(3.4f, 1.0f, 1.9f), false, 0.0f });
             } else {
                 r.props.push_back({ PropType::Buttress, glm::vec3(-5.2f, 0.0f, -4.1f), 0.0f, glm::vec3(1.0f), true, 0.55f });
                 r.props.push_back({ PropType::Buttress, glm::vec3( 5.2f, 0.0f, -4.1f), 0.0f, glm::vec3(1.0f), true, 0.55f });
-                r.lights.push_back({ glm::vec3(0.0f, 3.0f, -2.5f), glm::vec3(0.55f, 0.48f, 0.98f), 3.5f, 10.5f, 3.2f });
+                r.props.push_back({ PropType::Brazier, glm::vec3(-3.2f, 0.0f, -2.5f), 0.0f, glm::vec3(0.95f), true, 0.44f });
+                r.lights.push_back({ glm::vec3(-3.2f, 1.50f, -2.5f), glm::vec3(1.0f, 0.55f, 0.18f), 4.5f, 10.0f, 2.5f });
+                r.lights.push_back({ glm::vec3(0.0f, 3.0f, -2.5f), glm::vec3(0.55f, 0.48f, 0.98f), 4.2f, 11.0f, 3.2f });
                 if (r.outdoor) {
-                    r.props.push_back({ PropType::Puddle, glm::vec3(0.0f, 0.015f, 0.4f), 0.0f, glm::vec3(2.8f, 1.0f, 1.8f), false, 0.0f });
+                    r.props.push_back({ PropType::Puddle, glm::vec3(0.0f, 0.012f, 0.4f), 0.0f, glm::vec3(3.2f, 1.0f, 2.1f), false, 0.0f });
                 }
             }
         } else if (r.zone == ZoneType::Sanctuary) {
             r.props.push_back({ PropType::Pillar, glm::vec3(-4.8f, 0.0f, -3.8f), 0.0f, glm::vec3(1.0f), true, 0.5f });
             r.props.push_back({ PropType::Pillar, glm::vec3( 4.8f, 0.0f, -3.8f), 0.0f, glm::vec3(1.0f), true, 0.5f });
-            r.props.push_back({ PropType::Candelabra, glm::vec3(-2.6f, 0.0f, -2.8f), 0.0f, glm::vec3(1.0f), true, 0.35f });
-            r.props.push_back({ PropType::Candelabra, glm::vec3( 2.6f, 0.0f, -2.8f), 0.0f, glm::vec3(1.0f), true, 0.35f });
-            r.lights.push_back({ glm::vec3(-2.6f, 1.9f, -2.8f), glm::vec3(0.85f, 0.92f, 1.0f), 2.8f, 7.5f, 0.6f });
-            r.lights.push_back({ glm::vec3( 2.6f, 1.9f, -2.8f), glm::vec3(0.85f, 0.92f, 1.0f), 2.8f, 7.5f, 0.6f });
+            r.props.push_back({ PropType::Candelabra, glm::vec3(-2.6f, 0.0f, -2.8f), 0.0f, glm::vec3(1.05f), true, 0.35f });
+            r.props.push_back({ PropType::Candelabra, glm::vec3( 2.6f, 0.0f, -2.8f), 0.0f, glm::vec3(1.05f), true, 0.35f });
+            r.lights.push_back({ glm::vec3(-2.6f, 2.10f, -2.8f), glm::vec3(1.0f, 0.72f, 0.38f), 3.6f, 8.5f, 1.2f });
+            r.lights.push_back({ glm::vec3( 2.6f, 2.10f, -2.8f), glm::vec3(1.0f, 0.72f, 0.38f), 3.6f, 8.5f, 1.2f });
+            r.props.push_back({ PropType::Puddle, glm::vec3(0.0f, 0.012f, 1.8f), 0.0f, glm::vec3(3.0f, 1.0f, 1.8f), false, 0.0f });
             r.props.push_back({ PropType::Moonbeam, glm::vec3(0.0f, 0.0f, -0.5f), 0.0f, glm::vec3(1.15f), false, 0.0f });
         }
     }

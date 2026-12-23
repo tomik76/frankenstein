@@ -5,7 +5,7 @@ layout(location = 0) out vec4 outColor;
 
 layout(push_constant) uniform SkyPC {
     vec4 params0; // x=time, y=lightningFlash, z=outdoor, w=victoryActive
-    vec4 params1; // xyz=zenith tint, w=rainIntensity
+    vec4 params1; // x=brightness, y=isReflection, z=aspect, w=rainIntensity
 } pc;
 
 float hash21(vec2 p) {
@@ -17,57 +17,107 @@ float hash21(vec2 p) {
 float noise(vec2 p) {
     vec2 i = floor(p);
     vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(
-        mix(hash21(i + vec2(0.0, 0.0)), hash21(i + vec2(1.0, 0.0)), u.x),
-        mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
-        u.y
-    );
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
 float fbm(vec2 p) {
     float v = 0.0;
     float a = 0.5;
-    for (int i = 0; i < 4; ++i) {
+    mat2 m = mat2(0.80, -0.60, 0.60, 0.80);
+    for (int i = 0; i < 5; ++i) {
         v += a * noise(p);
-        p *= 2.04;
+        p = m * p * 2.05;
         a *= 0.5;
     }
     return v;
 }
 
 void main() {
-    float time = pc.params0.x;
+    float t = pc.params0.x;
     float flash = pc.params0.y;
     float outdoor = pc.params0.z;
     float victory = pc.params0.w;
+    bool isRefl = (pc.params1.y > 0.5);
+    float aspect = max(pc.params1.z, 0.5);
 
-    // Flip Y for Vulkan UV convention (0=top, 1=bottom)
-    float h = 1.0 - inUV.y;
-    vec3 nightBot = mix(vec3(0.020, 0.024, 0.045), vec3(0.045, 0.055, 0.115), outdoor);
-    vec3 nightTop = mix(vec3(0.008, 0.010, 0.022), vec3(0.020, 0.026, 0.068), outdoor);
-    vec3 sky = mix(nightBot, nightTop, clamp(h * 1.15, 0.0, 1.0));
+    vec2 uv = inUV;
+    if (isRefl) uv.y = 1.0 - uv.y;
 
-    // Storm clouds drifting across upper sky
-    vec2 cloudUV = vec2(inUV.x * 4.5 + time * 0.035, inUV.y * 3.0 + time * 0.01);
-    float clouds = fbm(cloudUV);
-    float cloudMask = smoothstep(0.38, 0.85, clouds) * outdoor;
-    vec3 cloudCol = mix(vec3(0.035, 0.042, 0.082), vec3(0.32, 0.38, 0.58), flash * 0.85);
-    sky = mix(sky, cloudCol, cloudMask * 0.65);
+    // Deep obsidian midnight backdrop (zero flat dusty slate wash!)
+    vec3 zenith = outdoor > 0.5 ? vec3(0.006, 0.009, 0.024) : vec3(0.004, 0.005, 0.011);
+    vec3 horizon = outdoor > 0.5 ? vec3(0.022, 0.032, 0.068) : vec3(0.010, 0.012, 0.022);
+    vec3 col = mix(zenith, horizon, smoothstep(0.05, 0.92, uv.y));
 
-    // Distant gothic moon halo
-    vec2 moonPos = vec2(0.24, 0.18);
-    float dMoon = length((inUV - moonPos) * vec2(1.6, 1.0));
-    float moonDisk = smoothstep(0.062, 0.050, dMoon) * outdoor;
-    float moonGlow = exp(-dMoon * 5.2) * outdoor;
-    sky += vec3(0.55, 0.66, 0.96) * moonGlow * 0.38;
-    sky = mix(sky, vec3(0.88, 0.92, 1.0), moonDisk * (1.0 - cloudMask * 0.4));
+    if (outdoor > 0.5) {
+        // Stars peeking faintly between storm breaks
+        vec2 sGrid = uv * vec2(220.0 * aspect, 220.0);
+        float starH = hash21(floor(sGrid));
+        vec2 sf = fract(sGrid) - 0.5;
+        float star = smoothstep(0.18, 0.02, length(sf)) * step(0.9965, starH) * (1.0 - smoothstep(0.55, 0.9, uv.y));
+        col += vec3(0.45, 0.55, 0.85) * star * 0.55;
 
-    // Sheet lightning flash & victory storm energy
-    sky += vec3(0.45, 0.52, 0.92) * flash * mix(0.18, 0.55, outdoor);
-    sky += vec3(0.28, 0.18, 0.55) * victory * (0.25 + 0.15 * sin(time * 8.0));
+        // Cratered full moon with soft Mie atmospheric corona
+        vec2 moonPos = vec2(0.24, 0.19);
+        vec2 md = vec2((uv.x - moonPos.x) * aspect, uv.y - moonPos.y);
+        float mDist = length(md);
+        float moonR = 0.056;
 
-    // Ground/void vignette around isometric room
-    sky *= mix(0.55, 1.0, smoothstep(-0.1, 0.55, h));
-    outColor = vec4(sky * max(pc.params1.x, 0.85), 1.0);
+        float corona = exp(-mDist * 7.5) * 0.42 + exp(-mDist * 2.8) * 0.10;
+        col += vec3(0.32, 0.44, 0.82) * corona;
+
+        if (mDist < moonR * 1.15) {
+            float disc = smoothstep(moonR, moonR * 0.94, mDist);
+            vec2 mUV = md / moonR;
+            float z = sqrt(max(0.0, 1.0 - dot(mUV, mUV)));
+            float crater = fbm(mUV * 3.8 + vec2(1.7, 4.1));
+            float fineC = fbm(mUV * 11.0 - vec2(3.2, 0.8));
+            float mare = smoothstep(0.36, 0.72, crater) * 0.48 + (fineC - 0.5) * 0.14;
+            float limb = pow(clamp(z, 0.0, 1.0), 0.35);
+            vec3 moonSurf = vec3(1.15, 1.25, 1.60) * (1.0 - mare * 0.45) * (0.68 + 0.32 * limb);
+            col = mix(col, moonSurf, disc);
+        }
+
+        // Dramatic churning volumetric storm clouds backlit silver around moon
+        vec2 cUV = vec2(uv.x * aspect * 2.1 + t * 0.018, uv.y * 2.8);
+        vec2 warp = vec2(fbm(cUV * 1.1 + t * 0.025), fbm(cUV * 1.1 - t * 0.02));
+        float cloud = fbm(cUV + warp * 0.75);
+        float cloudRim = fbm(cUV + warp * 0.75 + normalize(moonPos - uv) * 0.07);
+        float density = smoothstep(0.38, 0.78, cloud);
+        float silverEdge = clamp((cloud - cloudRim) * 3.2, 0.0, 1.0) * exp(-mDist * 2.2);
+
+        vec3 cloudDark = vec3(0.008, 0.011, 0.024);
+        vec3 cloudLit  = vec3(0.22, 0.30, 0.52);
+        vec3 cloudCol = mix(cloudDark, cloudLit, silverEdge * 0.9 + flash * 0.85);
+        col = mix(col, cloudCol, density * (0.68 + 0.25 * smoothstep(0.0, 0.65, uv.y)));
+
+        // Distant gothic castle ridge & spire silhouettes near bottom horizon
+        if (!isRefl) {
+            float ridge = 0.83 - 0.05 * fbm(vec2(uv.x * 7.5 + 1.2, 0.0))
+                               - 0.025 * sin(uv.x * 26.0);
+            float spire = smoothstep(0.018, 0.0, abs(uv.x - 0.78)) * 0.17
+                        + smoothstep(0.012, 0.0, abs(uv.x - 0.75)) * 0.10
+                        + smoothstep(0.015, 0.0, abs(uv.x - 0.12)) * 0.11;
+            float sil = smoothstep(ridge - spire - 0.006, ridge - spire + 0.006, uv.y);
+            col = mix(col, vec3(0.004, 0.006, 0.014), sil * 0.88);
+        }
+    } else {
+        // Subtle moody vignette drifting mist inside castle/crypt
+        float wisp = fbm(uv * 3.2 + vec2(t * 0.02, -t * 0.015));
+        col += vec3(0.012, 0.014, 0.026) * smoothstep(0.45, 0.85, wisp);
+    }
+
+    // Sheet lightning flash illumination
+    vec3 flashTint = victory > 0.5 ? vec3(0.32, 0.55, 1.0) : vec3(0.45, 0.55, 0.95);
+    col += flashTint * flash * (outdoor > 0.5 ? 0.85 : 0.28);
+
+    // Subtle deep bottom abyss fade for floating diorama presentation
+    float bottomAbyss = smoothstep(0.68, 1.0, uv.y);
+    col = mix(col, vec3(0.003, 0.004, 0.009), bottomAbyss * (isRefl ? 0.2 : 0.65));
+
+    outColor = vec4(col * pc.params1.x, 1.0);
 }

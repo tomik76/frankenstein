@@ -624,6 +624,11 @@ void GameLogic::updateStormAndVFX(GameState& s, float dt) {
         addLightningBolt(s, r.slabPos + glm::vec3(0.0f, 8.5f, 0.0f), r.slabPos + glm::vec3(0.0f, 1.3f, 0.0f), glm::vec4(0.88f, 0.92f, 1.0f, 1.0f), 16, 0.65f);
     }
 
+    // Ambient spawners helper (declared early so rain impact can spawn splash rings)
+    auto spawn = [&](Particle p) {
+        if (s.particles.size() < MAX_PARTICLES) s.particles.push_back(p);
+    };
+
     // Update particles
     for (size_t i = 0; i < s.particles.size(); ) {
         Particle& p = s.particles[i];
@@ -631,6 +636,18 @@ void GameLogic::updateStormAndVFX(GameState& s, float dt) {
         p.pos += p.vel * dt;
 
         if (p.kind == 0 && p.pos.y < 0.0f) {
+            // Spawn subtle expanding concentric rain splash ring on wet floor!
+            if (randFloat(s) < 0.28f) {
+                Particle sp{};
+                sp.pos = glm::vec3(p.pos.x, 0.025f, p.pos.z);
+                sp.vel = glm::vec3(0.0f);
+                sp.color = glm::vec4(0.68f, 0.78f, 0.98f, 0.34f);
+                sp.size = 0.05f;
+                sp.life = 0.0f;
+                sp.maxLife = 0.42f;
+                sp.kind = 5; // splash ring
+                spawn(sp);
+            }
             // Recycle rain streak seamlessly
             p.pos.y = 6.5f + randFloat(s) * 1.5f;
             p.pos.x = ROOM_MIN_X + randFloat(s) * ROOM_W;
@@ -638,6 +655,14 @@ void GameLogic::updateStormAndVFX(GameState& s, float dt) {
             p.life = 0.0f;
             ++i;
             continue;
+        }
+        if (p.kind == 5) {
+            // Expand splash ring smoothly
+            p.size = 0.06f + (p.life / p.maxLife) * 0.36f;
+        }
+        if (p.kind == 6) {
+            // Smoke wisp grows gently as it rises
+            p.size += dt * 0.24f;
         }
         if (p.life >= p.maxLife) {
             s.particles[i] = s.particles.back();
@@ -647,17 +672,12 @@ void GameLogic::updateStormAndVFX(GameState& s, float dt) {
         ++i;
     }
 
-    // Ambient spawners
-    auto spawn = [&](Particle p) {
-        if (s.particles.size() < MAX_PARTICLES) s.particles.push_back(p);
-    };
-
-    if (r.outdoor && s.particles.size() < 280) {
-        for (int k = 0; k < 6; ++k) {
+    if (r.outdoor && s.particles.size() < 340) {
+        for (int k = 0; k < 8; ++k) {
             Particle p{};
             p.pos = glm::vec3(ROOM_MIN_X + randFloat(s) * ROOM_W, 6.2f, ROOM_MIN_Z + randFloat(s) * ROOM_D);
-            p.vel = glm::vec3(-0.6f, -12.0f, 0.4f);
-            p.color = glm::vec4(0.62f, 0.72f, 0.96f, 0.42f);
+            p.vel = glm::vec3(-0.7f, -12.5f, 0.45f);
+            p.color = glm::vec4(0.64f, 0.74f, 0.98f, 0.34f);
             p.size = 0.14f;
             p.maxLife = 1.5f;
             p.kind = 0;
@@ -665,17 +685,32 @@ void GameLogic::updateStormAndVFX(GameState& s, float dt) {
         }
     }
 
-    // Torch embers, sanctuary motes, Tesla sparks
+    // Torch/brazier/candelabra embers & rising smoke wisps, sanctuary motes, Tesla sparks
     for (const auto& pr : r.props) {
-        if ((pr.type == PropType::Torch || pr.type == PropType::Candelabra) && randFloat(s) < dt * 9.0f) {
-            Particle p{};
-            p.pos = pr.pos + glm::vec3((randFloat(s) - 0.5f) * 0.25f, pr.type == PropType::Torch ? 0.35f : 1.95f, (randFloat(s) - 0.5f) * 0.25f);
-            p.vel = glm::vec3((randFloat(s) - 0.5f) * 0.4f, 0.8f + randFloat(s) * 0.8f, (randFloat(s) - 0.5f) * 0.4f);
-            p.color = glm::vec4(1.0f, 0.58f + randFloat(s) * 0.25f, 0.18f, 0.95f);
-            p.size = 0.06f;
-            p.maxLife = 0.6f + randFloat(s) * 0.5f;
-            p.kind = 1;
-            spawn(p);
+        if ((pr.type == PropType::Torch || pr.type == PropType::Candelabra || pr.type == PropType::Brazier)) {
+            float fy = (pr.type == PropType::Torch) ? 0.56f : (pr.type == PropType::Brazier ? 1.28f : 2.08f);
+            float fz = (pr.type == PropType::Torch) ? 0.42f : 0.0f;
+            float rate = (pr.type == PropType::Brazier) ? 20.0f : 10.0f;
+            if (randFloat(s) < dt * rate) {
+                Particle p{};
+                p.pos = pr.pos + glm::vec3((randFloat(s) - 0.5f) * 0.32f, fy, fz + (randFloat(s) - 0.5f) * 0.32f);
+                p.vel = glm::vec3((randFloat(s) - 0.5f) * 0.55f, 1.0f + randFloat(s) * 1.15f, (randFloat(s) - 0.5f) * 0.55f);
+                p.color = glm::vec4(1.0f, 0.52f + randFloat(s) * 0.32f, 0.12f, 0.98f);
+                p.size = 0.048f + randFloat(s) * 0.024f;
+                p.maxLife = 0.65f + randFloat(s) * 0.55f;
+                p.kind = 1;
+                spawn(p);
+            }
+            if (randFloat(s) < dt * (pr.type == PropType::Brazier ? 8.0f : 3.5f)) {
+                Particle sm{};
+                sm.pos = pr.pos + glm::vec3((randFloat(s) - 0.5f) * 0.22f, fy + 0.32f, fz + (randFloat(s) - 0.5f) * 0.22f);
+                sm.vel = glm::vec3((randFloat(s) - 0.5f) * 0.28f, 0.72f + randFloat(s) * 0.35f, (randFloat(s) - 0.5f) * 0.28f);
+                sm.color = glm::vec4(0.10f, 0.09f, 0.11f, 0.26f);
+                sm.size = 0.18f;
+                sm.maxLife = 1.4f + randFloat(s) * 0.7f;
+                sm.kind = 6; // dark translucent smoke wisp
+                spawn(sm);
+            }
         }
         if (pr.type == PropType::TeslaCoil && randFloat(s) < dt * (s.phase == GamePhase::Victory ? 28.0f : 12.0f)) {
             Particle p{};
