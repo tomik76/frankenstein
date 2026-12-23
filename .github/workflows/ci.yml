@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  linux:
+    name: Linux (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Vulkan & XCB dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake \
+            ninja-build \
+            build-essential \
+            libvulkan-dev \
+            glslc \
+            libxcb1-dev \
+            vulkan-validationlayers \
+            mesa-vulkan-drivers \
+            vulkan-tools \
+            xvfb
+
+      - name: Configure
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build -j4
+
+      - name: Run unit tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Headless Vulkan smoke test (Lavapipe + validation)
+        run: |
+          LVP_ICD=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
+          echo "Using Lavapipe ICD: $LVP_ICD"
+          cd build
+          VK_ICD_FILENAMES="$LVP_ICD" VK_DRIVER_FILES="$LVP_ICD" xvfb-run -a -s "-screen 0 1280x720x24" ./aworld --validation --benchmark --benchwarmup 0 --benchmarkframes 3
+
+      - name: Package Linux artifact
+        run: tar czf aworld-linux.tar.gz -C build aworld shaders assets
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aworld-linux
+          path: aworld-linux.tar.gz
+
+  windows:
+    name: Windows (MSVC + Vulkan SDK)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Vulkan SDK
+        id: cache-vulkan
+        uses: actions/cache@v4
+        with:
+          path: C:\VulkanSDK
+          key: windows-vulkan-sdk-latest-v1
+
+      - name: Install Vulkan SDK
+        if: steps.cache-vulkan.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $url = "https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-sdk.exe"
+          $installer = "$env:TEMP\vulkan-sdk.exe"
+          curl.exe -fsSL -L $url -o $installer
+          $proc = Start-Process -Wait -PassThru -FilePath $installer -ArgumentList "--root", "C:\VulkanSDK", "--accept-licenses", "--default-answer", "--confirm-command", "install"
+          if ($proc.ExitCode -ne 0) { throw "Vulkan SDK installer exited with $($proc.ExitCode)" }
+          Remove-Item $installer -Force
+          Get-ChildItem C:\VulkanSDK\Bin
+
+      - name: Export Vulkan SDK environment
+        shell: pwsh
+        run: |
+          "VULKAN_SDK=C:\VulkanSDK" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "C:\VulkanSDK\Bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Setup MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build -j4
+
+      - name: Run unit tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Package Windows artifact
+        shell: pwsh
+        run: Compress-Archive -Path build/aworld.exe, build/shaders, build/assets -DestinationPath aworld-windows.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aworld-windows
+          path: aworld-windows.zip
