@@ -1,9 +1,3 @@
-Oto oba **kompletne, gotowe do podmiany pliki** (już ze wszystkimi poprawkami: `#pragma once`, `orthoRH`/`perspectiveRH`, `flags`, `glm::vec3`, `pipelineLayoutCreateInfo(0u)`, bez `ImGuiWindowFlags_NoDecoration` i na czystym **Vulkan 1.0** pod GTX 760M).
-
----
-
-### 1. `src/Renderer.h`
-```cpp
 #pragma once
 
 #include "vulkanexamplebase.h"
