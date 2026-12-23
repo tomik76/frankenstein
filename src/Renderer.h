@@ -1,4 +1,4 @@
-pragma once
+#pragma once
 
 #include "vulkanexamplebase.h"
 #include "GameTypes.h"
