@@ -652,7 +652,7 @@ void FrankensteinApp::createDescriptors() {
         vkUpdateDescriptorSets(device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
     }
 
-    // Allocate bloom + post sets
+    // Allocate bloom + post setss
     VkDescriptorSetAllocateInfo bAi = vks::initializers::descriptorSetAllocateInfo(gameDescPool, &tex1SetLayout, 1);
     VK_CHECK_RESULT(vkAllocateDescriptorSets(device, &bAi, &bloomBrightDescSet));
     VK_CHECK_RESULT(vkAllocateDescriptorSets(device, &bAi, &bloomBlurADescSet));
@@ -799,7 +799,7 @@ void FrankensteinApp::createPipelines() {
     // Sky Pipeline
     {
         auto pc = vks::initializers::pushConstantRange(VK_SHADER_STAGE_FRAGMENT_BIT, sizeof(fk::SkyPushConstants), 0);
-        auto lci = vks::initializers::pipelineLayoutCreateInfo(0);
+        auto lci = vks::initializers::pipelineLayoutCreateInfo(0u);
         lci.pushConstantRangeCount = 1;
         lci.pPushConstantRanges = &pc;
         VK_CHECK_RESULT(vkCreatePipelineLayout(device, &lci, nullptr, &skyPipeLayout));
@@ -828,7 +828,7 @@ void FrankensteinApp::createPipelines() {
     // Particle & Lightning Pipeline Layout
     {
         auto pc = vks::initializers::pushConstantRange(VK_SHADER_STAGE_VERTEX_BIT, sizeof(fk::BillboardsPushConstants), 0);
-        auto lci = vks::initializers::pipelineLayoutCreateInfo(0);
+        auto lci = vks::initializers::pipelineLayoutCreateInfo(0u);
         lci.pushConstantRangeCount = 1;
         lci.pPushConstantRanges = &pc;
         VK_CHECK_RESULT(vkCreatePipelineLayout(device, &lci, nullptr, &billboardPipeLayout));
@@ -1638,7 +1638,7 @@ void FrankensteinApp::updateGameHUD() {
     if (game.phase == fk::GamePhase::Title) {
         ImGui::SetNextWindowPos(ImVec2(W * 0.5f, H * 0.42f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSize(ImVec2(540, 0));
-        ImGui::Begin("##Title", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::Begin("##Title", nullptr, (ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse) | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
         ImGui::SetWindowFontScale(1.75f);
         const char* t1 = "BRIDE OF FRANKENSTEIN";
         float tw = ImGui::CalcTextSize(t1).x;
@@ -1667,7 +1667,7 @@ void FrankensteinApp::updateGameHUD() {
         // --------------------------------------------------------------------
         ImGui::SetNextWindowPos(ImVec2(14, 14), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(240, 88));
-        ImGui::Begin("##ECG", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::Begin("##ECG", nullptr, (ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse) | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
         float bpmNorm = glm::clamp((game.bpm - fk::BPM_BASE) / (fk::BPM_FATAL - fk::BPM_BASE), 0.0f, 1.0f);
         ImVec4 ecgCol = bpmNorm < 0.4f ? ImVec4(0.28f, 0.96f, 0.62f, 1.0f)
                       : (bpmNorm < 0.72f ? ImVec4(1.0f, 0.76f, 0.22f, 1.0f)
@@ -1702,7 +1702,7 @@ void FrankensteinApp::updateGameHUD() {
         // --------------------------------------------------------------------
         ImGui::SetNextWindowPos(ImVec2(W * 0.5f, 14), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
         ImGui::SetNextWindowSize(ImVec2(360, 50));
-        ImGui::Begin("##Organs", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::Begin("##Organs", nullptr, (ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse) | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
         for (int i = 0; i < static_cast<int>(fk::OrganType::Count); ++i) {
             bool got = game.organsCollected[i];
             if (i > 0) ImGui::SameLine(0.0f, 14.0f);
@@ -1716,7 +1716,7 @@ void FrankensteinApp::updateGameHUD() {
         // --------------------------------------------------------------------
         ImGui::SetNextWindowPos(ImVec2(W - 14, 14), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
         ImGui::SetNextWindowSize(ImVec2(156, 152));
-        ImGui::Begin("##Map", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::Begin("##Map", nullptr, (ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse) | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
         ImGui::TextColored(ImVec4(0.75f, 0.78f, 0.92f, 0.95f), "CASTLE MAP");
         ImVec2 mp = ImGui::GetCursorScreenPos();
         ImDrawList* mdl = ImGui::GetWindowDrawList();
@@ -1752,7 +1752,7 @@ void FrankensteinApp::updateGameHUD() {
         // --------------------------------------------------------------------
         ImGui::SetNextWindowPos(ImVec2(14, H - 14), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
         ImGui::SetNextWindowSize(ImVec2(290, 74));
-        ImGui::Begin("##Room", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::Begin("##Room", nullptr, (ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse) | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
         ImGui::TextColored(ImVec4(0.92f, 0.86f, 1.0f, 1.0f), "%s", r.name.c_str());
         ImGui::TextColored(ImVec4(0.62f, 0.68f, 0.84f, 0.9f), "%s", fk::zoneName(r.zone));
         ImGui::TextColored(game.hasSpade   ? ImVec4(0.95f,0.85f,0.45f,1) : ImVec4(0.35f,0.35f,0.42f,0.6f), "Spade"); ImGui::SameLine(0, 10);
@@ -1766,7 +1766,7 @@ void FrankensteinApp::updateGameHUD() {
         // --------------------------------------------------------------------
         ImGui::SetNextWindowPos(ImVec2(W - 14, H - 14), ImGuiCond_Always, ImVec2(1.0f, 1.0f));
         ImGui::SetNextWindowSize(ImVec2(320, 74));
-        ImGui::Begin("##Inv", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::Begin("##Inv", nullptr, (ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse) | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
         ImGui::TextColored(ImVec4(0.75f, 0.78f, 0.92f, 0.9f), "INVENTORY  [TAB]:");
         if (game.inventory.empty()) {
             ImGui::TextDisabled("(empty)");
@@ -1789,13 +1789,13 @@ void FrankensteinApp::updateGameHUD() {
         // --------------------------------------------------------------------
         if (!game.actionPrompt.empty()) {
             ImGui::SetNextWindowPos(ImVec2(W * 0.5f, H - 64), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
-            ImGui::Begin("##Prompt", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+            ImGui::Begin("##Prompt", nullptr, (ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse) | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
             ImGui::TextColored(ImVec4(1.0f, 0.92f, 0.58f, 1.0f), "%s", game.actionPrompt.c_str());
             ImGui::End();
         }
         if (game.toastTimer > 0.0f && !game.toastText.empty()) {
             ImGui::SetNextWindowPos(ImVec2(W * 0.5f, H - 104), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
-            ImGui::Begin("##Toast", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+            ImGui::Begin("##Toast", nullptr, (ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse) | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
             ImGui::TextColored(ImVec4(0.88f, 0.92f, 1.0f, 1.0f), "%s", game.toastText.c_str());
             ImGui::End();
         }
@@ -1807,7 +1807,7 @@ void FrankensteinApp::updateGameHUD() {
     if (game.phase == fk::GamePhase::Paused) {
         ImGui::SetNextWindowPos(ImVec2(W * 0.5f, H * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSize(ImVec2(320, 0));
-        ImGui::Begin("##Paused", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::Begin("##Paused", nullptr, (ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse) | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
         ImGui::TextColored(ImVec4(0.88f, 0.84f, 1.0f, 1.0f), "PAUSED");
         ImGui::Separator();
         if (ImGui::Button("Resume  [ESC]", ImVec2(-1, 34))) pendingInput.pausePressed = true;
@@ -1816,7 +1816,7 @@ void FrankensteinApp::updateGameHUD() {
     } else if (game.phase == fk::GamePhase::Victory) {
         ImGui::SetNextWindowPos(ImVec2(W * 0.5f, H * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSize(ImVec2(460, 0));
-        ImGui::Begin("##Victory", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::Begin("##Victory", nullptr, (ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse) | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
         ImGui::SetWindowFontScale(1.6f);
         ImGui::TextColored(ImVec4(0.48f, 1.0f, 0.72f, 1.0f), "IT'S ALIVE!  IT'S ALIVE!");
         ImGui::SetWindowFontScale(1.0f);
@@ -1832,7 +1832,7 @@ void FrankensteinApp::updateGameHUD() {
     } else if (game.phase == fk::GamePhase::GameOver) {
         ImGui::SetNextWindowPos(ImVec2(W * 0.5f, H * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSize(ImVec2(420, 0));
-        ImGui::Begin("##GameOver", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::Begin("##GameOver", nullptr, (ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse) | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
         ImGui::SetWindowFontScale(1.6f);
         ImGui::TextColored(ImVec4(1.0f, 0.25f, 0.30f, 1.0f), "CARDIAC ARREST");
         ImGui::SetWindowFontScale(1.0f);
