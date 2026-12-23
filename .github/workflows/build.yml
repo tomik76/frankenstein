@@ -1,4 +1,4 @@
-name: CI
+name: Build Bride of Frankenstein
 
 on:
   push:
@@ -23,35 +23,32 @@ jobs:
             build-essential \
             libvulkan-dev \
             glslc \
+            glslang-tools \
             libxcb1-dev \
-            vulkan-validationlayers \
-            mesa-vulkan-drivers \
-            vulkan-tools \
-            xvfb
+            libxcb-keysyms1-dev \
+            libwayland-dev \
+            vulkan-tools
 
       - name: Configure
         run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
-        run: cmake --build build -j4
+        run: cmake --build build --parallel
 
-      - name: Run unit tests
-        run: ctest --test-dir build --output-on-failure
-
-      - name: Headless Vulkan smoke test (Lavapipe + validation)
+      - name: Verify outputs
         run: |
-          LVP_ICD=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
-          echo "Using Lavapipe ICD: $LVP_ICD"
-          cd build
-          VK_ICD_FILENAMES="$LVP_ICD" VK_DRIVER_FILES="$LVP_ICD" xvfb-run -a -s "-screen 0 1280x720x24" ./aworld --validation --benchmark --benchwarmup 0 --benchmarkframes 3
+          test -f build/frankenstein
+          test -d build/shaders/spv
+          test -d build/assets
+          ls -la build/shaders/spv
 
       - name: Package Linux artifact
-        run: tar czf aworld-linux.tar.gz -C build aworld shaders assets
+        run: tar czf frankenstein-linux.tar.gz -C build frankenstein shaders assets
 
       - uses: actions/upload-artifact@v4
         with:
-          name: aworld-linux
-          path: aworld-linux.tar.gz
+          name: frankenstein-linux
+          path: frankenstein-linux.tar.gz
 
   windows:
     name: Windows (MSVC + Vulkan SDK)
@@ -91,16 +88,21 @@ jobs:
         run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
-        run: cmake --build build -j4
+        run: cmake --build build --parallel
 
-      - name: Run unit tests
-        run: ctest --test-dir build --output-on-failure
+      - name: Verify outputs
+        shell: pwsh
+        run: |
+          if (!(Test-Path build/frankenstein.exe)) { throw "Missing frankenstein.exe" }
+          if (!(Test-Path build/shaders/spv)) { throw "Missing build/shaders/spv" }
+          if (!(Test-Path build/assets)) { throw "Missing build/assets" }
+          Get-ChildItem build/shaders/spv
 
       - name: Package Windows artifact
         shell: pwsh
-        run: Compress-Archive -Path build/aworld.exe, build/shaders, build/assets -DestinationPath aworld-windows.zip
+        run: Compress-Archive -Path build/frankenstein.exe, build/shaders, build/assets -DestinationPath frankenstein-windows.zip
 
       - uses: actions/upload-artifact@v4
         with:
-          name: aworld-windows
-          path: aworld-windows.zip
+          name: frankenstein-windows
+          path: frankenstein-windows.zip

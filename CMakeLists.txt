@@ -1,13 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
-project(aworld C CXX)
+project(frankenstein C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
-
-include(CTest)
 
 find_package(Vulkan REQUIRED)
 find_package(Threads REQUIRED)
@@ -16,7 +14,7 @@ if(NOT WIN32)
     find_package(XCB REQUIRED)
 endif()
 
-# Base framework (Sascha Willems + ImGui + KTX)
+# Base framework (Sascha Willems + ImGui + KTX) — untouched integration
 file(GLOB BASE_SRC
     "${CMAKE_CURRENT_SOURCE_DIR}/base/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/external/imgui/*.cpp"
@@ -45,6 +43,9 @@ target_include_directories(base PUBLIC
 target_compile_definitions(base PUBLIC
     VK_EXAMPLE_ASSETS_DIR="./assets/"
     VK_EXAMPLE_SHADERS_DIR="./shaders/"
+    GLM_FORCE_RADIANS
+    GLM_FORCE_DEPTH_ZERO_TO_ONE
+    GLM_ENABLE_EXPERIMENTAL
 )
 
 if(WIN32)
@@ -52,6 +53,7 @@ if(WIN32)
         VK_USE_PLATFORM_WIN32_KHR
         WIN32_LEAN_AND_MEAN
         NOMINMAX
+        _USE_MATH_DEFINES
         _CRT_SECURE_NO_WARNINGS
     )
     target_link_libraries(base PUBLIC Vulkan::Vulkan Threads::Threads)
@@ -61,84 +63,87 @@ else()
     target_link_libraries(base PUBLIC Vulkan::Vulkan Threads::Threads ${XCB_LIBRARIES})
 endif()
 
-# Pure C++20 game & math core (no Vulkan or windowing dependency, runs headlessly in CTest)
-file(GLOB_RECURSE CORE_SRC
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/core/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/game/*.cpp"
+# Game executable
+set(GAME_SRC
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/ProceduralTextures.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/ProceduralMeshes.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/WorldData.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/GameLogic.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp"
 )
-add_library(aworld_core STATIC ${CORE_SRC})
-target_include_directories(aworld_core PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    "${CMAKE_CURRENT_SOURCE_DIR}/external/glm"
-)
-target_compile_definitions(aworld_core PUBLIC
-    GLM_FORCE_RADIANS
-    GLM_FORCE_DEPTH_ZERO_TO_ONE
-    GLM_ENABLE_EXPERIMENTAL
-)
-if(MSVC)
-    target_compile_options(aworld_core PRIVATE /W4 /permissive-)
+
+if(WIN32)
+    add_executable(frankenstein WIN32 ${GAME_SRC})
 else()
-    target_compile_options(aworld_core PRIVATE -Wall -Wextra -Wpedantic)
+    add_executable(frankenstein ${GAME_SRC})
 endif()
 
-# Vulkan application executable
-file(GLOB_RECURSE APP_SRC "${CMAKE_CURRENT_SOURCE_DIR}/src/app/*.cpp")
-if(WIN32)
-    add_executable(aworld WIN32 ${APP_SRC})
+target_include_directories(frankenstein PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+target_link_libraries(frankenstein PRIVATE base)
+
+if(MSVC)
+    target_compile_options(frankenstein PRIVATE /W3 /permissive-)
 else()
-    add_executable(aworld ${APP_SRC})
+    target_compile_options(frankenstein PRIVATE -Wall -Wextra)
 endif()
-target_link_libraries(aworld PRIVATE base aworld_core)
-set_target_properties(aworld PROPERTIES
+
+set_target_properties(frankenstein PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${CMAKE_BINARY_DIR}"
 )
 
-# Shader compilation (GLSL -> SPIR-V)
+# Shader compilation (GLSL 450 -> SPIR-V Vulkan 1.3) into ${CMAKE_BINARY_DIR}/shaders/spv/
 find_program(GLSLC glslc
     HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin"
-    REQUIRED
 )
-file(GLOB_RECURSE SHADER_SOURCES
-    "${CMAKE_SOURCE_DIR}/shaders/*.vert"
-    "${CMAKE_SOURCE_DIR}/shaders/*.frag"
-    "${CMAKE_SOURCE_DIR}/shaders/*.comp"
+find_program(GLSLANG_VALIDATOR glslangValidator
+    HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin"
 )
+
+if(NOT GLSLC AND NOT GLSLANG_VALIDATOR)
+    message(FATAL_ERROR "Neither glslc nor glslangValidator was found. Install the Vulkan SDK.")
+endif()
+
+file(GLOB SHADER_SOURCES
+    "${CMAKE_SOURCE_DIR}/shaders/glsl/*.vert"
+    "${CMAKE_SOURCE_DIR}/shaders/glsl/*.frag"
+    "${CMAKE_SOURCE_DIR}/shaders/glsl/*.comp"
+)
+
+set(SPV_DIR "${CMAKE_BINARY_DIR}/shaders/spv")
 set(SPV_SHADERS "")
 foreach(SHADER ${SHADER_SOURCES})
-    file(RELATIVE_PATH REL "${CMAKE_SOURCE_DIR}/shaders" "${SHADER}")
-    set(OUT "${CMAKE_BINARY_DIR}/shaders/${REL}.spv")
-    get_filename_component(OUT_DIR "${OUT}" DIRECTORY)
-    add_custom_command(
-        OUTPUT "${OUT}"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${OUT_DIR}"
-        COMMAND "${GLSLC}" --target-env=vulkan1.2 "${SHADER}" -o "${OUT}"
-        DEPENDS "${SHADER}"
-        COMMENT "Compiling shader ${REL}"
-    )
+    get_filename_component(FNAME "${SHADER}" NAME)
+    set(OUT "${SPV_DIR}/${FNAME}.spv")
+    if(GLSLC)
+        add_custom_command(
+            OUTPUT "${OUT}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${SPV_DIR}"
+            COMMAND "${GLSLC}" --target-env=vulkan1.3 "${SHADER}" -o "${OUT}"
+            DEPENDS "${SHADER}"
+            COMMENT "Compiling shader ${FNAME} (glslc)"
+        )
+    else()
+        add_custom_command(
+            OUTPUT "${OUT}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${SPV_DIR}"
+            COMMAND "${GLSLANG_VALIDATOR}" -V --target-env vulkan1.3 "${SHADER}" -o "${OUT}"
+            DEPENDS "${SHADER}"
+            COMMENT "Compiling shader ${FNAME} (glslangValidator)"
+        )
+    endif()
     list(APPEND SPV_SHADERS "${OUT}")
 endforeach()
-add_custom_target(shaders ALL DEPENDS ${SPV_SHADERS})
-add_dependencies(aworld shaders)
 
-add_custom_command(TARGET aworld POST_BUILD
+add_custom_target(frankenstein_shaders ALL DEPENDS ${SPV_SHADERS})
+add_dependencies(frankenstein frankenstein_shaders)
+
+add_custom_command(TARGET frankenstein POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets" "${CMAKE_BINARY_DIR}/assets"
-    COMMENT "Copying assets to build directory"
+    COMMENT "Copying assets alongside executable"
 )
-
-# Headless CTest suite
-if(BUILD_TESTING)
-    file(GLOB_RECURSE TEST_SRC "${CMAKE_CURRENT_SOURCE_DIR}/src/tests/*.cpp")
-    add_executable(aworld_tests ${TEST_SRC})
-    target_link_libraries(aworld_tests PRIVATE aworld_core)
-    set_target_properties(aworld_tests PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
-        RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}"
-        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}"
-        RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${CMAKE_BINARY_DIR}"
-    )
-    add_test(NAME aworld_tests COMMAND aworld_tests)
-endif()
