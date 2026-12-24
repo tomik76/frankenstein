@@ -95,8 +95,8 @@ void appendCylinder(MeshData& m, glm::vec3 basePos, float rBot, float rTop, floa
     }
     for (int i = 0; i < segs; ++i) {
         uint32_t a = start + static_cast<uint32_t>(i * 2);
-        m.indices.push_back(a + 0); m.indices.push_back(a + 2); m.indices.push_back(a + 3);
-        m.indices.push_back(a + 0); m.indices.push_back(a + 3); m.indices.push_back(a + 1);
+        m.indices.push_back(a + 0); m.indices.push_back(a + 3); m.indices.push_back(a + 2);
+        m.indices.push_back(a + 0); m.indices.push_back(a + 1); m.indices.push_back(a + 3);
     }
 
     if (capEnds) {
@@ -129,8 +129,9 @@ void appendCylinder(MeshData& m, glm::vec3 basePos, float rBot, float rTop, floa
     }
 }
 
-void appendSphere(MeshData& m, glm::vec3 center, glm::vec3 radii, int stacks = 10, int slices = 14) {
+void appendSphere(MeshData& m, glm::vec3 center, glm::vec3 radii, int stacks = 10, int slices = 14, glm::mat4 xform = glm::mat4(1.0f)) {
     uint32_t start = static_cast<uint32_t>(m.vertices.size());
+    glm::mat3 nMat = glm::mat3(glm::transpose(glm::inverse(xform)));
     for (int st = 0; st <= stacks; ++st) {
         float v = static_cast<float>(st) / stacks;
         float phi = v * PI;
@@ -138,8 +139,8 @@ void appendSphere(MeshData& m, glm::vec3 center, glm::vec3 radii, int stacks = 1
             float u = static_cast<float>(sl) / slices;
             float theta = u * TWO_PI;
             glm::vec3 dir(std::sin(phi) * std::cos(theta), std::cos(phi), std::sin(phi) * std::sin(theta));
-            glm::vec3 p = center + dir * radii;
-            glm::vec3 n = glm::normalize(dir / radii);
+            glm::vec3 p = glm::vec3(xform * glm::vec4(center + dir * radii, 1.0f));
+            glm::vec3 n = glm::normalize(nMat * (dir / radii));
             m.vertices.push_back({ p, n, {u, v}, {1,0,0,1} });
         }
     }
@@ -177,8 +178,8 @@ void appendTorus(MeshData& m, glm::vec3 center, float R, float r, int majSegs = 
         for (int j = 0; j < minSegs; ++j) {
             uint32_t a = start + i * stride + j;
             uint32_t b = a + stride;
-            m.indices.push_back(a); m.indices.push_back(b); m.indices.push_back(a + 1);
-            m.indices.push_back(a + 1); m.indices.push_back(b); m.indices.push_back(b + 1);
+            m.indices.push_back(a); m.indices.push_back(a + 1); m.indices.push_back(b);
+            m.indices.push_back(a + 1); m.indices.push_back(b + 1); m.indices.push_back(b);
         }
     }
 }
@@ -196,7 +197,6 @@ void appendDisc(MeshData& m, glm::vec3 center, float rx, float rz, int segs = 24
     }
 }
 
-// Curved tapered organic branch segment helper
 void appendBranch(MeshData& m, glm::vec3 a, glm::vec3 b, float rA, float rB, int segs = 8) {
     glm::vec3 d = b - a;
     float len = glm::length(d);
@@ -213,15 +213,64 @@ void appendBranch(MeshData& m, glm::vec3 a, glm::vec3 b, float rA, float rB, int
     appendCylinder(m, {0, 0, 0}, rA, rB, len, segs, true, rot);
 }
 
+// Smoothly pleated & sculpted gothic gown skirt for the Bride!
+void buildBrideDress(MeshData& m) {
+    const int rings = 9;
+    const int segs = 32;
+    const float ys[rings] = { 0.0f, 0.14f, 0.30f, 0.46f, 0.62f, 0.76f, 0.88f, 0.96f, 1.04f };
+    const float rx[rings] = { 0.48f, 0.44f, 0.39f, 0.34f, 0.28f, 0.22f, 0.175f, 0.148f, 0.165f };
+    const float rz[rings] = { 0.49f, 0.45f, 0.40f, 0.34f, 0.26f, 0.20f, 0.160f, 0.132f, 0.145f };
+
+    auto samplePoint = [&](int ri, int si) -> glm::vec3 {
+        float u = static_cast<float>(si) / segs;
+        float a = u * TWO_PI;
+        float ca = std::cos(a), sa = std::sin(a);
+        float hem = 1.0f - static_cast<float>(ri) / static_cast<float>(rings - 1);
+        // Elegant vertical gown pleats strongest near the hem!
+        float pleat = 1.0f + hem * 0.085f * std::sin(a * 9.0f) + hem * 0.035f * std::cos(a * 18.0f);
+        // Subtle sweeping bustle train at the back (-Z)
+        float train = (sa < 0.0f) ? (-sa * hem * hem * 0.16f) : 0.0f;
+        float yScallop = (ri == 0) ? (0.018f * std::sin(a * 9.0f)) : 0.0f;
+        return glm::vec3(ca * rx[ri] * pleat, ys[ri] + yScallop, sa * rz[ri] * pleat - train);
+    };
+
+    uint32_t start = static_cast<uint32_t>(m.vertices.size());
+    for (int ri = 0; ri < rings; ++ri) {
+        float v = static_cast<float>(ri) / static_cast<float>(rings - 1);
+        for (int si = 0; si <= segs; ++si) {
+            float u = static_cast<float>(si) / static_cast<float>(segs);
+            glm::vec3 p = samplePoint(ri, si);
+            glm::vec3 pU = samplePoint(ri, (si + 1) % segs) - samplePoint(ri, (si + segs - 1) % segs);
+            glm::vec3 pV = samplePoint(std::min(ri + 1, rings - 1), si) - samplePoint(std::max(ri - 1, 0), si);
+            glm::vec3 n = glm::normalize(glm::cross(pV, pU));
+            if (glm::dot(glm::vec2(n.x, n.z), glm::vec2(p.x, p.z)) < 0.0f) n = -n;
+            m.vertices.push_back({ p, n, {u * 2.0f, v * 1.5f}, {1,0,0,1} });
+        }
+    }
+    int stride = segs + 1;
+    for (int ri = 0; ri < rings - 1; ++ri) {
+        for (int si = 0; si < segs; ++si) {
+            uint32_t a = start + ri * stride + si;
+            uint32_t b = a + stride;
+            m.indices.push_back(a); m.indices.push_back(b); m.indices.push_back(a + 1);
+            m.indices.push_back(a + 1); m.indices.push_back(b); m.indices.push_back(b + 1);
+        }
+    }
+    // Elegant sculpted waist sash / corset belt
+    appendTorus(m, {0.0f, 0.96f, 0.0f}, 0.152f, 0.028f, 20, 8);
+    // Draped shoulder shawl cuffs on the upper dress
+    appendTorus(m, {0.0f, 1.03f, 0.0f}, 0.168f, 0.024f, 20, 8);
+}
+
 } // namespace
 
 ProceduralMeshSet generateProceduralMeshes() {
     ProceduralMeshSet set;
 
-    // 1. Floor Tile (top surface exact y = 0)
+    // 1. Floor Tile
     appendBox(set.meshes[MESH_FLOOR_TILE], {0, -0.15f, 0}, {1.0f, 0.30f, 1.0f}, {1.0f, 1.0f});
 
-    // 2. Full Wall Segment (thick gothic ashlar with heavy stepped plinth & molded cornice)
+    // 2. Full Wall Segment
     {
         MeshData& m = set.meshes[MESH_WALL_FULL];
         appendBox(m, {0, WALL_HEIGHT * 0.5f, 0}, {1.02f, WALL_HEIGHT, 0.52f});
@@ -231,7 +280,7 @@ ProceduralMeshSet generateProceduralMeshes() {
         appendBox(m, {0, WALL_HEIGHT + 0.06f, 0}, {1.04f, 0.14f, 0.74f});
     }
 
-    // 3. Cutaway Low Wall Curb with beveled dark stone coping cap
+    // 3. Cutaway Low Wall Curb
     {
         MeshData& m = set.meshes[MESH_WALL_CUTAWAY];
         appendBox(m, {0, CUTAWAY_HEIGHT * 0.5f, 0}, {1.02f, CUTAWAY_HEIGHT, 0.54f});
@@ -239,27 +288,22 @@ ProceduralMeshSet generateProceduralMeshes() {
         appendBox(m, {0, 0.09f, 0}, {1.04f, 0.18f, 0.62f});
     }
 
-    // 4. Crisp Pointed Gothic Arch Doorway (solid jamb pillars, carved voussoirs, keystone, lintel — ZERO floating chunks!)
+    // 4. Crisp Pointed Gothic Arch Doorway
     {
         MeshData& m = set.meshes[MESH_WALL_ARCH];
-        // Heavy left & right jamb pillars + stepped plinth bases + carved capitals
         for (int side : {-1, 1}) {
             float sx = side * 1.48f;
             appendBox(m, {sx, 0.20f, 0}, {0.64f, 0.40f, 0.80f});
             appendBox(m, {sx, 1.42f, 0}, {0.50f, 2.15f, 0.68f});
             appendBox(m, {sx, 2.48f, 0}, {0.66f, 0.22f, 0.82f});
         }
-        // Solid stone header block above the arch opening so it merges seamlessly with adjoining walls
         appendBox(m, {0, WALL_HEIGHT - 0.28f, 0}, {3.58f, 0.62f, 0.58f});
         appendBox(m, {0, WALL_HEIGHT + 0.06f, 0}, {3.62f, 0.16f, 0.74f});
-
-        // Carved voussoir stones tracing a clean pointed gothic arch (left & right arcs meet at apex keystone!)
         const int steps = 5;
         for (int side : {-1, 1}) {
             for (int i = 0; i < steps; ++i) {
-                float t0 = static_cast<float>(i) / steps;
-                float t = t0 + 0.5f / steps;
-                float ang = t * 1.20f; // radians curving upward to apex
+                float t = (static_cast<float>(i) + 0.5f) / steps;
+                float ang = t * 1.20f;
                 float cx = side * (1.28f * std::cos(ang));
                 float cy = 2.08f + 1.05f * std::sin(ang);
                 glm::mat4 vx = glm::translate(glm::mat4(1.0f), {cx, cy, 0.0f});
@@ -267,7 +311,6 @@ ProceduralMeshSet generateProceduralMeshes() {
                 appendBox(m, {0, 0, 0}, {0.36f, 0.34f, 0.72f}, {0.5f, 0.5f}, vx);
             }
         }
-        // Prominent carved apex keystone!
         appendBox(m, {0, 3.12f, 0.04f}, {0.34f, 0.48f, 0.80f});
     }
 
@@ -287,7 +330,6 @@ ProceduralMeshSet generateProceduralMeshes() {
         appendBox(m, {0, 0.25f, 0}, {0.88f, 0.50f, 0.88f});
         appendBox(m, {0, 1.85f, 0}, {0.66f, 3.55f, 0.66f});
         appendBox(m, {0, 3.65f, 0}, {0.82f, 0.26f, 0.82f});
-        // Stepped stone pinnacle cap
         appendCylinder(m, {0, 3.78f, 0}, 0.38f, 0.06f, 0.65f, 4, true,
             glm::rotate(glm::mat4(1.0f), PI * 0.25f, {0,1,0}));
     }
@@ -302,7 +344,7 @@ ProceduralMeshSet generateProceduralMeshes() {
         appendBox(m, {0, 3.22f, 0}, {0.80f, 0.30f, 0.80f});
     }
 
-    // 8. Gravestone (weathered rounded headstone with carved cross relief & pedestal)
+    // 8. Gravestone
     {
         MeshData& m = set.meshes[MESH_GRAVESTONE];
         appendBox(m, {0, 0.10f, 0}, {0.82f, 0.20f, 0.38f});
@@ -314,25 +356,19 @@ ProceduralMeshSet generateProceduralMeshes() {
     }
 
     // 9. Grave Mound
-    appendSphere(set.meshes[MESH_GRAVE_MOUND], {0, 0.0f, 0}, {0.50f, 0.22f, 0.88f}, 10, 14);
+    appendSphere(set.meshes[MESH_GRAVE_MOUND], {0, 0.0f, 0}, {0.52f, 0.22f, 0.90f}, 10, 14);
 
-    // 10. Gnarled Multi-Branching Dead Tree (twisting roots, asymmetric curved trunk, branches & twigs!)
+    // 10. Gnarled Dead Tree
     {
         MeshData& m = set.meshes[MESH_DEAD_TREE];
-        // Twisting surface roots gripping ground
         appendBranch(m, {0.0f, 0.45f, 0.0f}, { 0.85f, -0.04f,  0.42f}, 0.18f, 0.05f, 7);
         appendBranch(m, {0.0f, 0.42f, 0.0f}, {-0.78f, -0.04f,  0.52f}, 0.17f, 0.05f, 7);
         appendBranch(m, {0.0f, 0.48f, 0.0f}, {-0.22f, -0.04f, -0.92f}, 0.16f, 0.05f, 7);
         appendBranch(m, {0.0f, 0.38f, 0.0f}, { 0.62f, -0.04f, -0.64f}, 0.14f, 0.04f, 7);
-        // Segmented leaning gnarled trunk
-        glm::vec3 t0(0.0f, 0.0f, 0.0f);
-        glm::vec3 t1(0.08f, 1.05f, -0.06f);
-        glm::vec3 t2(-0.08f, 2.05f, 0.04f);
-        glm::vec3 t3(0.10f, 2.85f, -0.08f);
+        glm::vec3 t0(0.0f, 0.0f, 0.0f), t1(0.08f, 1.05f, -0.06f), t2(-0.08f, 2.05f, 0.04f), t3(0.10f, 2.85f, -0.08f);
         appendBranch(m, t0, t1, 0.34f, 0.25f, 10);
         appendBranch(m, t1, t2, 0.25f, 0.18f, 9);
         appendBranch(m, t2, t3, 0.18f, 0.10f, 8);
-        // Primary spreading limbs
         glm::vec3 b1a = t2 + glm::vec3( 1.15f, 0.92f,  0.38f);
         glm::vec3 b2a = t2 + glm::vec3(-1.25f, 0.78f, -0.25f);
         glm::vec3 b3a = t3 + glm::vec3( 0.48f, 1.10f, -0.82f);
@@ -341,7 +377,6 @@ ProceduralMeshSet generateProceduralMeshes() {
         appendBranch(m, t2, b2a, 0.13f, 0.05f, 7);
         appendBranch(m, t3, b3a, 0.10f, 0.04f, 6);
         appendBranch(m, t1, b4a, 0.11f, 0.045f, 6);
-        // Crooked claw-like secondary twigs
         appendBranch(m, b1a, b1a + glm::vec3( 0.58f, 0.72f, -0.22f), 0.055f, 0.015f, 5);
         appendBranch(m, b1a, b1a + glm::vec3( 0.32f, 0.45f,  0.62f), 0.045f, 0.015f, 5);
         appendBranch(m, b2a, b2a + glm::vec3(-0.62f, 0.68f,  0.38f), 0.050f, 0.015f, 5);
@@ -357,11 +392,11 @@ ProceduralMeshSet generateProceduralMeshes() {
         appendBox(m, {0, 2.25f, 0}, {2.5f, 0.14f, 0.14f});
         for (int i = -4; i <= 4; ++i) {
             appendCylinder(m, {i * 0.26f, 0.0f, 0}, 0.04f, 0.04f, 2.45f, 6);
-            appendCylinder(m, {i * 0.26f, 2.45f, 0}, 0.06f, 0.005f, 0.28f, 6); // spear finial
+            appendCylinder(m, {i * 0.26f, 2.45f, 0}, 0.06f, 0.005f, 0.28f, 6);
         }
     }
 
-    // 12. Colored Locked Door (recessed panels + wrought-iron hinges + lock escutcheon)
+    // 12. Door
     {
         MeshData& m = set.meshes[MESH_DOOR];
         appendBox(m, {0, 1.24f, 0}, {2.48f, 2.48f, 0.24f});
@@ -371,7 +406,7 @@ ProceduralMeshSet generateProceduralMeshes() {
         appendSphere(m, {0.68f, 1.24f, 0.24f}, {0.10f, 0.10f, 0.10f}, 8, 10);
     }
 
-    // 13. Sanctuary Arch (ornate gothic sanctuary stone ring)
+    // 13. Sanctuary Arch
     {
         MeshData& m = set.meshes[MESH_SANCTUARY_ARCH];
         appendCylinder(m, {-1.20f, 0.0f, 0}, 0.28f, 0.22f, 2.38f, 12);
@@ -398,25 +433,20 @@ ProceduralMeshSet generateProceduralMeshes() {
         MeshData& m = set.meshes[MESH_TESLA_COIL];
         appendBox(m, {0, 0.26f, 0}, {1.08f, 0.52f, 1.08f});
         appendCylinder(m, {0, 0.52f, 0}, 0.27f, 0.22f, 2.15f, 14);
-        for (int i = 0; i < 6; ++i) {
-            appendTorus(m, {0, 0.88f + i * 0.28f, 0}, 0.35f - i * 0.015f, 0.062f, 18, 8);
-        }
+        for (int i = 0; i < 6; ++i) appendTorus(m, {0, 0.88f + i * 0.28f, 0}, 0.35f - i * 0.015f, 0.062f, 18, 8);
         appendTorus(m, {0, 2.78f, 0}, 0.46f, 0.135f, 22, 10);
         appendSphere(m, {0, 2.90f, 0}, {0.22f, 0.22f, 0.22f}, 10, 12);
     }
 
-    // 16. Candelabra — SPLIT DARK IRON STAND vs IVORY WAX CANDLES (no yellow glowing metal!)
+    // 16. Candelabra Stand & Wax
     {
         MeshData& m = set.meshes[MESH_CANDELABRA_STAND];
         appendCylinder(m, {0, 0.0f, 0}, 0.36f, 0.13f, 0.24f, 12);
         appendTorus(m, {0, 0.24f, 0}, 0.14f, 0.035f, 12, 6);
         appendCylinder(m, {0, 0.24f, 0}, 0.06f, 0.048f, 1.38f, 10);
         appendTorus(m, {0, 0.92f, 0}, 0.09f, 0.03f, 12, 6);
-        // Curved wrought-iron cross arms + drip pans
         appendBox(m, {0, 1.58f, 0}, {0.74f, 0.05f, 0.06f});
-        for (float ox : {-0.34f, 0.0f, 0.34f}) {
-            appendCylinder(m, {ox, 1.58f, 0}, 0.05f, 0.11f, 0.07f, 10);
-        }
+        for (float ox : {-0.34f, 0.0f, 0.34f}) appendCylinder(m, {ox, 1.58f, 0}, 0.05f, 0.11f, 0.07f, 10);
     }
     {
         MeshData& m = set.meshes[MESH_CANDELABRA_WAX];
@@ -425,7 +455,7 @@ ProceduralMeshSet generateProceduralMeshes() {
         appendCylinder(m, { 0.34f, 1.65f, 0}, 0.044f, 0.038f, 0.26f, 10);
     }
 
-    // 17. Wall Torch Sconce Stand (dark iron bracket + wood torch)
+    // 17. Wall Torch Stand
     {
         MeshData& m = set.meshes[MESH_TORCH_STAND];
         appendBox(m, {0, 0.0f, 0}, {0.24f, 0.48f, 0.09f});
@@ -435,29 +465,23 @@ ProceduralMeshSet generateProceduralMeshes() {
         appendCylinder(m, {0,0.48f,0}, 0.11f, 0.13f, 0.10f, 8, true, tilt);
     }
 
-    // 18. Crate
+    // 18-22. Props
     {
         MeshData& m = set.meshes[MESH_CRATE];
         appendBox(m, {0, 0.42f, 0}, {0.88f, 0.84f, 0.88f});
         appendBox(m, {0, 0.07f, 0}, {0.94f, 0.14f, 0.94f});
         appendBox(m, {0, 0.77f, 0}, {0.94f, 0.14f, 0.94f});
     }
-
-    // 19. Prison Cell Bars
     {
         MeshData& m = set.meshes[MESH_CELL_BARS];
         appendBox(m, {0, 0.14f, 0.86f}, {2.44f, 0.18f, 0.18f});
         appendBox(m, {0, 2.38f, 0.86f}, {2.44f, 0.18f, 0.18f});
-        for (int i = -4; i <= 4; ++i) {
-            appendCylinder(m, {i * 0.26f, 0.0f, 0.86f}, 0.045f, 0.045f, 2.48f, 6);
-        }
+        for (int i = -4; i <= 4; ++i) appendCylinder(m, {i * 0.26f, 0.0f, 0.86f}, 0.045f, 0.045f, 2.48f, 6);
         appendCylinder(m, {-1.16f, 0.0f, -0.1f}, 0.045f, 0.045f, 2.48f, 6);
         appendCylinder(m, { 1.16f, 0.0f, -0.1f}, 0.045f, 0.045f, 2.48f, 6);
         appendBox(m, {-1.16f, 2.38f, 0.0f}, {0.14f, 0.14f, 1.85f});
         appendBox(m, { 1.16f, 2.38f, 0.0f}, {0.14f, 0.14f, 1.85f});
     }
-
-    // 20. Switch Console
     {
         MeshData& m = set.meshes[MESH_SWITCH_CONSOLE];
         appendBox(m, {0, 0.58f, 0}, {1.08f, 1.16f, 0.74f});
@@ -466,40 +490,79 @@ ProceduralMeshSet generateProceduralMeshes() {
         appendCylinder(m, {0,0,0}, 0.036f, 0.036f, 0.60f, 8, true, lever);
         appendSphere(m, {0, 1.66f, 0.56f}, {0.095f, 0.095f, 0.095f}, 8, 10);
     }
-
-    // 21. Wet Puddle Disc
     appendDisc(set.meshes[MESH_PUDDLE], {0, 0, 0}, 0.5f, 0.5f, 28);
-
-    // 22. Soft Moonbeam Shaft (open tapered cylinder)
     appendCylinder(set.meshes[MESH_MOONBEAM], {0, 0.0f, 0}, 2.2f, 0.75f, 7.2f, 20, false);
 
-    // 23-27. Bride of Frankenstein (smooth silhouette, beehive hair + lightning streaks)
-    appendCylinder(set.meshes[MESH_BRIDE_DRESS], {0, 0.0f, 0}, 0.48f, 0.20f, 1.04f, 20);
+    // ========================================================================
+    // 23-27. REDESIGNED SCULPTED BRIDE OF FRANKENSTEIN (1935 Iconic Silhouette!)
+    // ========================================================================
+    buildBrideDress(set.meshes[MESH_BRIDE_DRESS]);
+
     {
+        // Sculpted feminine torso, waist, collarbone & gracefully angled arms with hands!
         MeshData& m = set.meshes[MESH_BRIDE_TORSO];
-        appendCylinder(m, {0, 0.96f, 0}, 0.185f, 0.225f, 0.42f, 14);
-        appendSphere(m, {-0.23f, 1.32f, 0}, {0.09f, 0.09f, 0.09f}, 8, 10);
-        appendSphere(m, { 0.23f, 1.32f, 0}, {0.09f, 0.09f, 0.09f}, 8, 10);
-        appendCylinder(m, {-0.24f, 0.88f, 0.04f}, 0.052f, 0.068f, 0.44f, 8);
-        appendCylinder(m, { 0.24f, 0.88f, 0.04f}, 0.052f, 0.068f, 0.44f, 8);
+        appendCylinder(m, {0.0f, 0.96f, 0.0f}, 0.135f, 0.165f, 0.22f, 16); // slender waist -> ribcage
+        appendSphere(m, {0.0f, 1.20f, 0.02f}, {0.175f, 0.125f, 0.135f}, 12, 16); // chest contour
+        appendSphere(m, {-0.185f, 1.28f, 0.0f}, {0.072f, 0.068f, 0.070f}, 10, 12); // left shoulder
+        appendSphere(m, { 0.185f, 1.28f, 0.0f}, {0.072f, 0.068f, 0.070f}, 10, 12); // right shoulder
+        // Upper arms & forearms reaching cleanly to hands (matches held tool/lamp pivots!)
+        appendBranch(m, {-0.20f, 1.27f, 0.01f}, {-0.29f, 1.04f, 0.08f}, 0.052f, 0.042f, 10);
+        appendBranch(m, {-0.29f, 1.04f, 0.08f}, {-0.29f, 0.89f, 0.22f}, 0.042f, 0.035f, 10);
+        appendSphere(m, {-0.29f, 0.88f, 0.23f}, {0.042f, 0.040f, 0.050f}, 8, 10); // left hand (lamp)
+
+        appendBranch(m, { 0.20f, 1.27f, 0.01f}, { 0.29f, 1.02f, 0.07f}, 0.052f, 0.042f, 10);
+        appendBranch(m, { 0.29f, 1.02f, 0.07f}, { 0.28f, 0.85f, 0.23f}, 0.042f, 0.035f, 10);
+        appendSphere(m, { 0.28f, 0.84f, 0.24f}, {0.044f, 0.042f, 0.052f}, 8, 10); // right hand (spade/pick/key)
     }
+
     {
+        // Graceful neck, sculpted oval face, soft chin & subtle nose!
         MeshData& m = set.meshes[MESH_BRIDE_HEAD];
-        appendCylinder(m, {0, 1.36f, 0}, 0.075f, 0.075f, 0.14f, 10);
-        appendSphere(m, {0, 1.60f, 0}, {0.16f, 0.19f, 0.17f}, 12, 16);
+        appendCylinder(m, {0.0f, 1.29f, 0.0f}, 0.058f, 0.054f, 0.20f, 12); // neck
+        appendSphere(m, {0.0f, 1.56f, 0.01f}, {0.135f, 0.162f, 0.145f}, 14, 18); // cranium
+        appendSphere(m, {0.0f, 1.47f, 0.055f}, {0.092f, 0.095f, 0.096f}, 10, 14); // sculpted jaw/chin
+        appendSphere(m, {0.0f, 1.54f, 0.155f}, {0.022f, 0.036f, 0.032f}, 8, 10); // delicate nose
+        appendSphere(m, {-0.125f, 1.55f, -0.01f}, {0.024f, 0.042f, 0.028f}, 6, 8);
+        appendSphere(m, { 0.125f, 1.55f, -0.01f}, {0.024f, 0.042f, 0.028f}, 6, 8);
     }
+
     {
+        // Iconic sculpted 1935 Beehive Hair + gothic choker + expressive dark eyes/brows/lips!
         MeshData& m = set.meshes[MESH_BRIDE_HAIR];
-        glm::mat4 tilt = glm::rotate(glm::translate(glm::mat4(1.0f), {0, 1.62f, -0.05f}), -0.22f, {1,0,0});
-        appendCylinder(m, {0,0,0}, 0.21f, 0.14f, 0.46f, 16, true, tilt);
-        appendSphere(m, {0, 2.04f, -0.15f}, {0.15f, 0.16f, 0.16f}, 10, 14);
+        // Victorian dark velvet neck choker
+        appendTorus(m, {0.0f, 1.40f, 0.01f}, 0.062f, 0.015f, 16, 6);
+        // Dark expressive eyes, arched brows & lips on face front (+Z)
+        appendSphere(m, {-0.050f, 1.575f, 0.138f}, {0.020f, 0.014f, 0.014f}, 6, 8);
+        appendSphere(m, { 0.050f, 1.575f, 0.138f}, {0.020f, 0.014f, 0.014f}, 6, 8);
+        appendBranch(m, {-0.072f, 1.608f, 0.135f}, {-0.028f, 1.615f, 0.145f}, 0.008f, 0.007f, 5);
+        appendBranch(m, { 0.028f, 1.615f, 0.145f}, { 0.072f, 1.608f, 0.135f}, 0.007f, 0.008f, 5);
+        appendSphere(m, {0.0f, 1.482f, 0.144f}, {0.028f, 0.011f, 0.012f}, 6, 8); // lips
+
+        // Lush layered wavy beehive volume (soft sculpted lobes, NOT a pipe!)
+        glm::mat4 tilt = glm::rotate(glm::translate(glm::mat4(1.0f), {0.0f, 1.60f, -0.02f}), -0.24f, {1,0,0});
+        appendSphere(m, {0.0f, 0.10f, -0.02f}, {0.185f, 0.165f, 0.175f}, 12, 16, tilt);
+        appendSphere(m, {0.0f, 0.25f, -0.03f}, {0.165f, 0.155f, 0.165f}, 12, 16, tilt);
+        appendSphere(m, {0.0f, 0.38f, -0.04f}, {0.132f, 0.132f, 0.145f}, 10, 14, tilt);
+        appendSphere(m, {-0.145f, 0.02f, -0.02f}, {0.082f, 0.115f, 0.105f}, 10, 12, tilt); // lush left wave
+        appendSphere(m, { 0.145f, 0.02f, -0.02f}, {0.082f, 0.115f, 0.105f}, 10, 12, tilt); // lush right wave
+        appendSphere(m, {-0.125f, -0.07f, -0.09f}, {0.075f, 0.110f, 0.095f}, 8, 10, tilt);
+        appendSphere(m, { 0.125f, -0.07f, -0.09f}, {0.075f, 0.110f, 0.095f}, 8, 10, tilt);
     }
+
     {
+        // Iconic curved zigzag silver-white lightning streaks on both sides of the beehive!
         MeshData& m = set.meshes[MESH_BRIDE_STREAK];
-        glm::mat4 sl = glm::rotate(glm::rotate(glm::translate(glm::mat4(1.0f), {-0.17f, 1.65f, -0.02f}), -0.22f, {1,0,0}), -0.16f, {0,0,1});
-        glm::mat4 sr = glm::rotate(glm::rotate(glm::translate(glm::mat4(1.0f), { 0.17f, 1.65f, -0.02f}), -0.22f, {1,0,0}),  0.16f, {0,0,1});
-        appendBox(m, {0, 0.19f, 0}, {0.062f, 0.44f, 0.095f}, {1,1}, sl);
-        appendBox(m, {0, 0.19f, 0}, {0.062f, 0.44f, 0.095f}, {1,1}, sr);
+        for (float side : {-1.0f, 1.0f}) {
+            glm::vec3 p0(side * 0.145f, 1.56f,  0.040f);
+            glm::vec3 p1(side * 0.185f, 1.66f,  0.015f);
+            glm::vec3 p2(side * 0.162f, 1.77f, -0.025f);
+            glm::vec3 p3(side * 0.175f, 1.88f, -0.075f);
+            glm::vec3 p4(side * 0.128f, 1.98f, -0.125f);
+            appendBranch(m, p0, p1, 0.026f, 0.032f, 8);
+            appendBranch(m, p1, p2, 0.032f, 0.029f, 8);
+            appendBranch(m, p2, p3, 0.029f, 0.026f, 8);
+            appendBranch(m, p3, p4, 0.026f, 0.018f, 8);
+        }
     }
 
     // 28-29. Frankie
@@ -554,7 +617,7 @@ ProceduralMeshSet generateProceduralMeshes() {
         appendSphere(m, {0, 1.08f, 0.04f}, {0.16f, 0.18f, 0.16f}, 8, 10);
     }
 
-    // 34-46. Pickups, Organ Jars, Tools, Cube
+    // 34-46. Pickups, Organ Jars, Tools (natural center pivot at y=0.45 for spade/pickaxe!)
     {
         MeshData& m = set.meshes[MESH_ORGAN_JAR];
         appendCylinder(m, {0, 0.0f, 0}, 0.26f, 0.26f, 0.09f, 16);
@@ -573,12 +636,19 @@ ProceduralMeshSet generateProceduralMeshes() {
         appendBox(m, {0.28f, 0.28f, 0}, {0.06f, 0.14f, 0.05f});
         appendBox(m, {0.36f, 0.29f, 0}, {0.05f, 0.11f, 0.05f});
     }
-    { MeshData& m = set.meshes[MESH_SPADE]; appendCylinder(m, {0,0.18f,0}, 0.03f,0.03f,0.85f, 8); appendBox(m, {0,1.04f,0}, {0.22f,0.05f,0.05f}); appendBox(m, {0,0.08f,0}, {0.28f,0.30f,0.04f}); }
+    // Spade (handle center ~y=0.45, blade points down -Y, T-grip at top +Y)
+    {
+        MeshData& m = set.meshes[MESH_SPADE];
+        appendCylinder(m, {0, 0.14f, 0}, 0.028f, 0.028f, 0.72f, 8);
+        appendBox(m, {0, 0.87f, 0}, {0.20f, 0.048f, 0.048f});
+        appendBox(m, {0, 0.04f, 0}, {0.24f, 0.26f, 0.038f});
+    }
+    // Pickaxe (handle center ~y=0.40, curved iron head at y=0.72)
     {
         MeshData& m = set.meshes[MESH_PICKAXE];
-        appendCylinder(m, {0,0,0}, 0.032f,0.032f,0.85f, 8);
-        appendBox(m, {0,0,0}, {0.42f,0.09f,0.09f}, {1,1}, glm::rotate(glm::translate(glm::mat4(1.0f), {-0.22f,0.78f,0}),  0.32f, {0,0,1}));
-        appendBox(m, {0,0,0}, {0.42f,0.09f,0.09f}, {1,1}, glm::rotate(glm::translate(glm::mat4(1.0f), { 0.22f,0.78f,0}), -0.32f, {0,0,1}));
+        appendCylinder(m, {0, 0.0f, 0}, 0.030f, 0.030f, 0.78f, 8);
+        appendBox(m, {0,0,0}, {0.38f, 0.082f, 0.082f}, {1,1}, glm::rotate(glm::translate(glm::mat4(1.0f), {-0.20f, 0.70f, 0}),  0.34f, {0,0,1}));
+        appendBox(m, {0,0,0}, {0.38f, 0.082f, 0.082f}, {1,1}, glm::rotate(glm::translate(glm::mat4(1.0f), { 0.20f, 0.70f, 0}), -0.34f, {0,0,1}));
     }
     {
         MeshData& m = set.meshes[MESH_LAMP];
@@ -601,7 +671,7 @@ ProceduralMeshSet generateProceduralMeshes() {
     }
     appendBox(set.meshes[MESH_UNIT_CUBE], {0, 0.5f, 0}, {1.0f, 1.0f, 1.0f});
 
-    // 47. Iron Fire Brazier (tripod bowl glowing with coals + volumetric fire!)
+    // 47-56. Environment Props
     {
         MeshData& m = set.meshes[MESH_BRAZIER];
         appendCylinder(m, {0, 0.0f, 0}, 0.34f, 0.22f, 0.18f, 10);
@@ -609,8 +679,6 @@ ProceduralMeshSet generateProceduralMeshes() {
         appendCylinder(m, {0, 0.82f, 0}, 0.18f, 0.42f, 0.30f, 12);
         appendTorus(m, {0, 1.12f, 0}, 0.42f, 0.05f, 16, 8);
     }
-
-    // 48. Carved Stone Sarcophagus
     {
         MeshData& m = set.meshes[MESH_SARCOPHAGUS];
         appendBox(m, {0, 0.10f, 0}, {1.25f, 0.20f, 2.35f});
@@ -618,16 +686,12 @@ ProceduralMeshSet generateProceduralMeshes() {
         appendBox(m, {0, 0.86f, 0}, {1.16f, 0.16f, 2.24f});
         appendBox(m, {0, 0.96f, 0}, {0.72f, 0.10f, 1.85f});
     }
-
-    // 49. Rubble / Mossy Boulder Cluster
     {
         MeshData& m = set.meshes[MESH_RUBBLE];
         appendBox(m, {0.0f, 0.14f, 0.0f}, {0.48f, 0.28f, 0.42f}, {0.5f,0.5f}, glm::rotate(glm::mat4(1.0f), 0.35f, {0,1,0}));
         appendBox(m, {0.32f, 0.10f, 0.22f}, {0.32f, 0.20f, 0.28f}, {0.5f,0.5f}, glm::rotate(glm::mat4(1.0f), -0.55f, {0,1,0}));
         appendBox(m, {-0.26f, 0.08f, 0.18f}, {0.26f, 0.16f, 0.22f}, {0.5f,0.5f}, glm::rotate(glm::mat4(1.0f), 0.72f, {0,1,0}));
     }
-
-    // 50. Skull Pile
     {
         MeshData& m = set.meshes[MESH_SKULL_PILE];
         appendSphere(m, {-0.14f, 0.11f,  0.08f}, {0.11f, 0.12f, 0.12f}, 8, 10);
@@ -635,16 +699,12 @@ ProceduralMeshSet generateProceduralMeshes() {
         appendSphere(m, { 0.00f, 0.25f,  0.00f}, {0.11f, 0.12f, 0.12f}, 8, 10);
         appendCylinder(m, {-0.28f, 0.04f, -0.10f}, 0.03f, 0.03f, 0.48f, 6, true, glm::rotate(glm::mat4(1.0f), PI * 0.48f, {0,0,1}));
     }
-
-    // 51. Gothic Bookshelf
     {
         MeshData& m = set.meshes[MESH_BOOKSHELF];
         appendBox(m, {0, 1.35f, 0}, {1.65f, 2.70f, 0.56f});
         appendBox(m, {0, 0.12f, 0.04f}, {1.75f, 0.24f, 0.64f});
         appendBox(m, {0, 2.72f, 0.05f}, {1.80f, 0.22f, 0.68f});
     }
-
-    // 52. Hanging Crypt Chain
     {
         MeshData& m = set.meshes[MESH_CHAIN_HANG];
         for (int i = 0; i < 8; ++i) {
@@ -654,8 +714,6 @@ ProceduralMeshSet generateProceduralMeshes() {
             appendTorus(m, {0,0,0}, 0.09f, 0.025f, 10, 6, rm);
         }
     }
-
-    // 53. Broken Gothic Cross
     {
         MeshData& m = set.meshes[MESH_CROSS_BROKEN];
         appendBox(m, {0, 0.12f, 0}, {0.62f, 0.24f, 0.48f});
@@ -663,15 +721,11 @@ ProceduralMeshSet generateProceduralMeshes() {
         appendBox(m, {0, 0.68f, 0}, {0.18f, 1.36f, 0.16f}, {1,1}, lean);
         appendBox(m, {-0.04f, 0.96f, 0}, {0.66f, 0.16f, 0.15f}, {1,1}, lean);
     }
-
-    // 54. Carved Stone Threshold Step (replaces ugly flat cyan oval doorway stickers!)
     {
         MeshData& m = set.meshes[MESH_THRESHOLD_STEP];
         appendBox(m, {0, 0.035f, 0}, {2.42f, 0.07f, 0.88f});
         appendBox(m, {0, 0.075f, 0}, {2.24f, 0.03f, 0.58f});
     }
-
-    // 55. Wrought-Iron Fence Spikes (atop outdoor graveyard walls)
     {
         MeshData& m = set.meshes[MESH_FENCE_SPIKES];
         appendBox(m, {0, 0.10f, 0}, {1.0f, 0.06f, 0.06f});
@@ -681,13 +735,9 @@ ProceduralMeshSet generateProceduralMeshes() {
             appendCylinder(m, {i * 0.20f, 0.68f, 0}, 0.042f, 0.004f, 0.20f, 5);
         }
     }
-
-    // 56. Diorama Foundation Skirt (deep shadowed slab under the entire room)
     appendBox(set.meshes[MESH_DIORAMA_SKIRT], {0, -0.78f, 0}, {ROOM_W + 0.95f, 1.04f, ROOM_D + 0.95f}, {4.0f, 1.0f});
 
-    for (auto& mesh : set.meshes) {
-        finalizeTangents(mesh);
-    }
+    for (auto& mesh : set.meshes) finalizeTangents(mesh);
     return set;
 }
 

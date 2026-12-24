@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 
 #if defined(_WIN32)
@@ -55,7 +56,17 @@ inline fk::ObjectPushConstants withFlag(fk::ObjectPushConstants pc, float flagBi
     return pc;
 }
 
-// Crisp vector icons drawn directly on ImDrawList (compatible with older ImGui!)
+// Project 3D world point to ImGui screen coordinates (Vulkan Y-flipped ortho matrix)
+inline bool worldToScreen(const glm::vec3& wp, const glm::mat4& viewProj, float W, float H, ImVec2& outPos) {
+    glm::vec4 c = viewProj * glm::vec4(wp, 1.0f);
+    if (std::abs(c.w) < 1e-5f) return false;
+    glm::vec3 ndc(c.x / c.w, c.y / c.w, c.z / c.w);
+    if (ndc.x < -1.1f || ndc.x > 1.1f || ndc.y < -1.1f || ndc.y > 1.1f) return false;
+    outPos.x = (ndc.x * 0.5f + 0.5f) * W;
+    outPos.y = (ndc.y * 0.5f + 0.5f) * H;
+    return true;
+}
+
 void drawItemIcon(ImDrawList* dl, fk::ItemType item, ImVec2 c, float s) {
     const ImU32 dark = IM_COL32(20, 18, 26, 220);
     fk::KeyColor kc = fk::itemToKeyColor(item);
@@ -128,9 +139,7 @@ FrankensteinApp::FrankensteinApp() : VulkanExampleBase() {
 }
 
 FrankensteinApp::~FrankensteinApp() {
-    if (device != VK_NULL_HANDLE) {
-        vkDeviceWaitIdle(device);
-    }
+    if (device != VK_NULL_HANDLE) vkDeviceWaitIdle(device);
 
     if (uiInitialized) {
         ui.freeResources();
@@ -151,9 +160,7 @@ FrankensteinApp::~FrankensteinApp() {
 
     destroyRenderTarget(dummyBlackTex);
 
-    auto destroyRP = [&](VkRenderPass& rp) {
-        if (rp != VK_NULL_HANDLE) { vkDestroyRenderPass(device, rp, nullptr); rp = VK_NULL_HANDLE; }
-    };
+    auto destroyRP = [&](VkRenderPass& rp) { if (rp != VK_NULL_HANDLE) { vkDestroyRenderPass(device, rp, nullptr); rp = VK_NULL_HANDLE; } };
     destroyRP(shadowRenderPass);
     destroyRP(pointShadowRenderPass);
     destroyRP(prepassRenderPass);
@@ -163,12 +170,8 @@ FrankensteinApp::~FrankensteinApp() {
     destroyRP(bloomDownRenderPass);
     destroyRP(bloomUpRenderPass);
 
-    auto destroyPipe = [&](VkPipeline& p) {
-        if (p != VK_NULL_HANDLE) { vkDestroyPipeline(device, p, nullptr); p = VK_NULL_HANDLE; }
-    };
-    auto destroyLayout = [&](VkPipelineLayout& l) {
-        if (l != VK_NULL_HANDLE) { vkDestroyPipelineLayout(device, l, nullptr); l = VK_NULL_HANDLE; }
-    };
+    auto destroyPipe = [&](VkPipeline& p) { if (p != VK_NULL_HANDLE) { vkDestroyPipeline(device, p, nullptr); p = VK_NULL_HANDLE; } };
+    auto destroyLayout = [&](VkPipelineLayout& l) { if (l != VK_NULL_HANDLE) { vkDestroyPipelineLayout(device, l, nullptr); l = VK_NULL_HANDLE; } };
 
     destroyPipe(shadowPipeline);
     destroyPipe(pointShadowPipeline);
@@ -202,9 +205,7 @@ FrankensteinApp::~FrankensteinApp() {
     destroyLayout(postPipeLayout);
 
     if (gameDescPool != VK_NULL_HANDLE) vkDestroyDescriptorPool(device, gameDescPool, nullptr);
-    auto destroyDSL = [&](VkDescriptorSetLayout& l) {
-        if (l != VK_NULL_HANDLE) { vkDestroyDescriptorSetLayout(device, l, nullptr); l = VK_NULL_HANDLE; }
-    };
+    auto destroyDSL = [&](VkDescriptorSetLayout& l) { if (l != VK_NULL_HANDLE) { vkDestroyDescriptorSetLayout(device, l, nullptr); l = VK_NULL_HANDLE; } };
     destroyDSL(sceneSetLayout);
     destroyDSL(pointFaceSetLayout);
     destroyDSL(ssaoSetLayout);
@@ -213,10 +214,7 @@ FrankensteinApp::~FrankensteinApp() {
     destroyDSL(tex1SetLayout);
     destroyDSL(postSetLayout);
 
-    for (auto& m : meshes) {
-        m.vertexBuffer.destroy();
-        m.indexBuffer.destroy();
-    }
+    for (auto& m : meshes) { m.vertexBuffer.destroy(); m.indexBuffer.destroy(); }
     for (uint32_t i = 0; i < maxConcurrentFrames; ++i) {
         frameUBOs[i].destroy();
         reflectUBOs[i].destroy();
@@ -304,8 +302,7 @@ void FrankensteinApp::createImage2D(fk::RenderTarget& rt, uint32_t w, uint32_t h
     ci.imageType = VK_IMAGE_TYPE_2D;
     ci.format = fmt;
     ci.extent = { rt.width, rt.height, 1 };
-    ci.mipLevels = 1;
-    ci.arrayLayers = 1;
+    ci.mipLevels = 1; ci.arrayLayers = 1;
     ci.samples = VK_SAMPLE_COUNT_1_BIT;
     ci.tiling = VK_IMAGE_TILING_OPTIMAL;
     ci.usage = usage;
@@ -344,15 +341,13 @@ void FrankensteinApp::createDummyTexture() {
     VkCommandBuffer cmd = vulkanDevice->createCommandBuffer(VK_COMMAND_BUFFER_LEVEL_PRIMARY, true);
     transitionImage(cmd, dummyBlackTex.image, VK_IMAGE_ASPECT_COLOR_BIT,
         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
-        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
     VkClearColorValue zero{};
     VkImageSubresourceRange range{ VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
     vkCmdClearColorImage(cmd, dummyBlackTex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
     transitionImage(cmd, dummyBlackTex.image, VK_IMAGE_ASPECT_COLOR_BIT,
         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
     vulkanDevice->flushCommandBuffer(cmd, queue, true);
 }
 
@@ -369,8 +364,7 @@ void FrankensteinApp::createTextureArray(fk::TextureArrayGPU& tex, const void* d
     ci.imageType = VK_IMAGE_TYPE_2D;
     ci.format = fmt;
     ci.extent = { w, h, 1 };
-    ci.mipLevels = 1;
-    ci.arrayLayers = layers;
+    ci.mipLevels = 1; ci.arrayLayers = layers;
     ci.samples = VK_SAMPLE_COUNT_1_BIT;
     ci.tiling = VK_IMAGE_TILING_OPTIMAL;
     ci.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -390,8 +384,7 @@ void FrankensteinApp::createTextureArray(fk::TextureArrayGPU& tex, const void* d
     VkCommandBuffer cmd = vulkanDevice->createCommandBuffer(VK_COMMAND_BUFFER_LEVEL_PRIMARY, true);
     transitionImage(cmd, tex.image, VK_IMAGE_ASPECT_COLOR_BIT,
         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
-        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, layers);
+        VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, layers);
 
     std::vector<VkBufferImageCopy> regions(layers);
     VkDeviceSize layerBytes = static_cast<VkDeviceSize>(w) * h * 4;
@@ -406,8 +399,7 @@ void FrankensteinApp::createTextureArray(fk::TextureArrayGPU& tex, const void* d
 
     transitionImage(cmd, tex.image, VK_IMAGE_ASPECT_COLOR_BIT,
         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT, layers);
+        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT, layers);
 
     vulkanDevice->flushCommandBuffer(cmd, queue, true);
     staging.destroy();
@@ -429,8 +421,7 @@ void FrankensteinApp::destroyTextureArray(fk::TextureArrayGPU& tex) {
 
 void FrankensteinApp::createSamplers() {
     VkSamplerCreateInfo pbrInfo = vks::initializers::samplerCreateInfo();
-    pbrInfo.magFilter = VK_FILTER_LINEAR;
-    pbrInfo.minFilter = VK_FILTER_LINEAR;
+    pbrInfo.magFilter = VK_FILTER_LINEAR; pbrInfo.minFilter = VK_FILTER_LINEAR;
     pbrInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
     pbrInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     pbrInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
@@ -440,20 +431,17 @@ void FrankensteinApp::createSamplers() {
     VK_CHECK_RESULT(vkCreateSampler(device, &pbrInfo, nullptr, &pbrSampler));
 
     VkSamplerCreateInfo shInfo = vks::initializers::samplerCreateInfo();
-    shInfo.magFilter = VK_FILTER_LINEAR;
-    shInfo.minFilter = VK_FILTER_LINEAR;
+    shInfo.magFilter = VK_FILTER_LINEAR; shInfo.minFilter = VK_FILTER_LINEAR;
     shInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
     shInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
     shInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
     shInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
     shInfo.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
-    shInfo.compareEnable = VK_TRUE;
-    shInfo.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+    shInfo.compareEnable = VK_TRUE; shInfo.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
     VK_CHECK_RESULT(vkCreateSampler(device, &shInfo, nullptr, &shadowSampler));
 
     VkSamplerCreateInfo linInfo = vks::initializers::samplerCreateInfo();
-    linInfo.magFilter = VK_FILTER_LINEAR;
-    linInfo.minFilter = VK_FILTER_LINEAR;
+    linInfo.magFilter = VK_FILTER_LINEAR; linInfo.minFilter = VK_FILTER_LINEAR;
     linInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
     linInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     linInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -531,19 +519,13 @@ void FrankensteinApp::createDynamicBuffers() {
 void FrankensteinApp::createRenderPasses() {
     auto makeDepthOnlyRP = [&](VkRenderPass& outRP) {
         VkAttachmentDescription att{};
-        att.format = VK_FORMAT_D32_SFLOAT;
-        att.samples = VK_SAMPLE_COUNT_1_BIT;
-        att.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        att.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        att.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        att.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        att.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+        att.format = VK_FORMAT_D32_SFLOAT; att.samples = VK_SAMPLE_COUNT_1_BIT;
+        att.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR; att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        att.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; att.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        att.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED; att.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
 
         VkAttachmentReference depthRef{ 0, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
-        VkSubpassDescription sub{};
-        sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-        sub.pDepthStencilAttachment = &depthRef;
+        VkSubpassDescription sub{}; sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS; sub.pDepthStencilAttachment = &depthRef;
 
         std::array<VkSubpassDependency, 2> deps{};
         deps[0] = { VK_SUBPASS_EXTERNAL, 0, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, 0 };
@@ -553,7 +535,7 @@ void FrankensteinApp::createRenderPasses() {
         rpci.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
         rpci.attachmentCount = 1; rpci.pAttachments = &att;
         rpci.subpassCount = 1; rpci.pSubpasses = &sub;
-        rpci.dependencyCount = static_cast<uint32_t>(deps.size()); rpci.pDependencies = deps.data();
+        rpci.dependencyCount = 2; rpci.pDependencies = deps.data();
         VK_CHECK_RESULT(vkCreateRenderPass(device, &rpci, nullptr, &outRP));
     };
 
@@ -568,8 +550,7 @@ void FrankensteinApp::createRenderPasses() {
         VkAttachmentReference dRef{ 1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
         VkSubpassDescription sub{};
         sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-        sub.colorAttachmentCount = 1; sub.pColorAttachments = &cRef;
-        sub.pDepthStencilAttachment = &dRef;
+        sub.colorAttachmentCount = 1; sub.pColorAttachments = &cRef; sub.pDepthStencilAttachment = &dRef;
 
         std::array<VkSubpassDependency, 2> deps{};
         deps[0] = { VK_SUBPASS_EXTERNAL, 0, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, 0 };
@@ -586,9 +567,7 @@ void FrankensteinApp::createRenderPasses() {
     auto makeColorOnlyRP = [&](VkRenderPass& outRP, VkFormat fmt, VkAttachmentLoadOp loadOp, VkImageLayout initLayout) {
         VkAttachmentDescription att{ 0, fmt, VK_SAMPLE_COUNT_1_BIT, loadOp, VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE, initLayout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         VkAttachmentReference cRef{ 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
-        VkSubpassDescription sub{};
-        sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-        sub.colorAttachmentCount = 1; sub.pColorAttachments = &cRef;
+        VkSubpassDescription sub{}; sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS; sub.colorAttachmentCount = 1; sub.pColorAttachments = &cRef;
 
         std::array<VkSubpassDependency, 2> deps{};
         deps[0] = { VK_SUBPASS_EXTERNAL, 0, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | (loadOp == VK_ATTACHMENT_LOAD_OP_LOAD ? VK_ACCESS_COLOR_ATTACHMENT_READ_BIT : 0u), 0 };
@@ -610,13 +589,11 @@ void FrankensteinApp::createRenderPasses() {
         std::array<VkAttachmentDescription, 2> atts{};
         atts[0] = { 0, VK_FORMAT_R16G16B16A16_SFLOAT, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         atts[1] = { 0, VK_FORMAT_D32_SFLOAT, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
-
         VkAttachmentReference cRef{ 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
         VkAttachmentReference dRef{ 1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
         VkSubpassDescription sub{};
         sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-        sub.colorAttachmentCount = 1; sub.pColorAttachments = &cRef;
-        sub.pDepthStencilAttachment = &dRef;
+        sub.colorAttachmentCount = 1; sub.pColorAttachments = &cRef; sub.pDepthStencilAttachment = &dRef;
 
         std::array<VkSubpassDependency, 2> deps{};
         deps[0] = { VK_SUBPASS_EXTERNAL, 0, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, 0 };
@@ -650,15 +627,12 @@ void FrankensteinApp::createStaticTargets() {
     VkImageCreateInfo ci{};
     ci.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     ci.flags = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
-    ci.imageType = VK_IMAGE_TYPE_2D;
-    ci.format = VK_FORMAT_D32_SFLOAT;
+    ci.imageType = VK_IMAGE_TYPE_2D; ci.format = VK_FORMAT_D32_SFLOAT;
     ci.extent = { pointShadowRT.size, pointShadowRT.size, 1 };
-    ci.mipLevels = 1; ci.arrayLayers = 6;
-    ci.samples = VK_SAMPLE_COUNT_1_BIT;
+    ci.mipLevels = 1; ci.arrayLayers = 6; ci.samples = VK_SAMPLE_COUNT_1_BIT;
     ci.tiling = VK_IMAGE_TILING_OPTIMAL;
     ci.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE; ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     VK_CHECK_RESULT(vkCreateImage(device, &ci, nullptr, &pointShadowRT.image));
 
     VkMemoryRequirements req{};
@@ -670,7 +644,6 @@ void FrankensteinApp::createStaticTargets() {
     VK_CHECK_RESULT(vkAllocateMemory(device, &mai, nullptr, &pointShadowRT.memory));
     VK_CHECK_RESULT(vkBindImageMemory(device, pointShadowRT.image, pointShadowRT.memory, 0));
 
-    // Pre-clear cubemap to 1.0 & transition to READ_ONLY so skipping it in BALANCED/FAST is validation-clean!
     VkCommandBuffer cmd = vulkanDevice->createCommandBuffer(VK_COMMAND_BUFFER_LEVEL_PRIMARY, true);
     transitionImage(cmd, pointShadowRT.image, VK_IMAGE_ASPECT_DEPTH_BIT,
         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -685,19 +658,15 @@ void FrankensteinApp::createStaticTargets() {
 
     VkImageViewCreateInfo cvi{};
     cvi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    cvi.image = pointShadowRT.image;
-    cvi.viewType = VK_IMAGE_VIEW_TYPE_CUBE;
-    cvi.format = VK_FORMAT_D32_SFLOAT;
-    cvi.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 6 };
+    cvi.image = pointShadowRT.image; cvi.viewType = VK_IMAGE_VIEW_TYPE_CUBE;
+    cvi.format = VK_FORMAT_D32_SFLOAT; cvi.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 6 };
     VK_CHECK_RESULT(vkCreateImageView(device, &cvi, nullptr, &pointShadowRT.cubeView));
 
     for (uint32_t f = 0; f < 6; ++f) {
         VkImageViewCreateInfo fvi{};
         fvi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        fvi.image = pointShadowRT.image;
-        fvi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        fvi.format = VK_FORMAT_D32_SFLOAT;
-        fvi.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, f, 1 };
+        fvi.image = pointShadowRT.image; fvi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        fvi.format = VK_FORMAT_D32_SFLOAT; fvi.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, f, 1 };
         VK_CHECK_RESULT(vkCreateImageView(device, &fvi, nullptr, &pointShadowRT.faceViews[f]));
 
         VkFramebufferCreateInfo ffb = vks::initializers::framebufferCreateInfo();
@@ -743,10 +712,8 @@ void FrankensteinApp::clearOffscreenDefaults() {
 void FrankensteinApp::createOffscreenTargets() {
     uint32_t w = std::max(1u, width);
     uint32_t h = std::max(1u, height);
-    ssaoWidth = std::max(1u, w / 2);
-    ssaoHeight = std::max(1u, h / 2);
-    reflectWidth = std::max(1u, w / 2);
-    reflectHeight = std::max(1u, h / 2);
+    ssaoWidth = std::max(1u, w / 2); ssaoHeight = std::max(1u, h / 2);
+    reflectWidth = std::max(1u, w / 2); reflectHeight = std::max(1u, h / 2);
 
     createImage2D(prepassNormalRT, w, h, VK_FORMAT_R16G16B16A16_SFLOAT,
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
@@ -770,13 +737,11 @@ void FrankensteinApp::createOffscreenTargets() {
     createImage2D(hdrDepthRT, w, h, VK_FORMAT_D32_SFLOAT,
         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
 
-    uint32_t mw = std::max(1u, w / 2);
-    uint32_t mh = std::max(1u, h / 2);
+    uint32_t mw = std::max(1u, w / 2), mh = std::max(1u, h / 2);
     for (uint32_t m = 0; m < fk::BLOOM_MIP_COUNT; ++m) {
         createImage2D(bloomMips[m], mw, mh, VK_FORMAT_R16G16B16A16_SFLOAT,
             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
-        mw = std::max(1u, mw / 2);
-        mh = std::max(1u, mh / 2);
+        mw = std::max(1u, mw / 2); mh = std::max(1u, mh / 2);
     }
 
     clearOffscreenDefaults();
@@ -821,26 +786,15 @@ void FrankensteinApp::createFramebuffers() {
 }
 
 void FrankensteinApp::destroyOffscreenTargets() {
-    auto destroyFB = [&](VkFramebuffer& fb) {
-        if (fb != VK_NULL_HANDLE) { vkDestroyFramebuffer(device, fb, nullptr); fb = VK_NULL_HANDLE; }
-    };
-    destroyFB(prepassFB);
-    destroyFB(ssaoFB);
-    destroyFB(ssaoBlurAFB);
-    destroyFB(ssaoBlurBFB);
-    destroyFB(reflectFB);
-    destroyFB(hdrFB);
+    auto destroyFB = [&](VkFramebuffer& fb) { if (fb != VK_NULL_HANDLE) { vkDestroyFramebuffer(device, fb, nullptr); fb = VK_NULL_HANDLE; } };
+    destroyFB(prepassFB); destroyFB(ssaoFB); destroyFB(ssaoBlurAFB); destroyFB(ssaoBlurBFB);
+    destroyFB(reflectFB); destroyFB(hdrFB);
     for (uint32_t m = 0; m < fk::BLOOM_MIP_COUNT; ++m) destroyFB(bloomFBs[m]);
 
-    destroyRenderTarget(prepassNormalRT);
-    destroyRenderTarget(prepassDepthRT);
-    destroyRenderTarget(ssaoRT);
-    destroyRenderTarget(ssaoBlurART);
-    destroyRenderTarget(ssaoBlurBRT);
-    destroyRenderTarget(reflectColorRT);
-    destroyRenderTarget(reflectDepthRT);
-    destroyRenderTarget(hdrColorRT);
-    destroyRenderTarget(hdrDepthRT);
+    destroyRenderTarget(prepassNormalRT); destroyRenderTarget(prepassDepthRT);
+    destroyRenderTarget(ssaoRT); destroyRenderTarget(ssaoBlurART); destroyRenderTarget(ssaoBlurBRT);
+    destroyRenderTarget(reflectColorRT); destroyRenderTarget(reflectDepthRT);
+    destroyRenderTarget(hdrColorRT); destroyRenderTarget(hdrDepthRT);
     for (uint32_t m = 0; m < fk::BLOOM_MIP_COUNT; ++m) destroyRenderTarget(bloomMips[m]);
 }
 
@@ -930,9 +884,7 @@ void FrankensteinApp::createDescriptors() {
 
     auto t1Ai = vks::initializers::descriptorSetAllocateInfo(gameDescPool, &tex1SetLayout, 1);
     VK_CHECK_RESULT(vkAllocateDescriptorSets(device, &t1Ai, &bloomSrcHDRSet));
-    for (uint32_t m = 0; m < fk::BLOOM_MIP_COUNT; ++m) {
-        VK_CHECK_RESULT(vkAllocateDescriptorSets(device, &t1Ai, &bloomMipSets[m]));
-    }
+    for (uint32_t m = 0; m < fk::BLOOM_MIP_COUNT; ++m) VK_CHECK_RESULT(vkAllocateDescriptorSets(device, &t1Ai, &bloomMipSets[m]));
 
     auto poAi = vks::initializers::descriptorSetAllocateInfo(gameDescPool, &postSetLayout, 1);
     VK_CHECK_RESULT(vkAllocateDescriptorSets(device, &poAi, &postDescSet));
@@ -1026,35 +978,26 @@ void FrankensteinApp::createPipelines() {
 
     VkPipelineColorBlendAttachmentState alphaAtt{};
     alphaAtt.blendEnable = VK_TRUE;
-    alphaAtt.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-    alphaAtt.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    alphaAtt.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA; alphaAtt.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
     alphaAtt.colorBlendOp = VK_BLEND_OP_ADD;
-    alphaAtt.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-    alphaAtt.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-    alphaAtt.alphaBlendOp = VK_BLEND_OP_ADD;
-    alphaAtt.colorWriteMask = 0xF;
+    alphaAtt.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE; alphaAtt.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    alphaAtt.alphaBlendOp = VK_BLEND_OP_ADD; alphaAtt.colorWriteMask = 0xF;
     auto alphaBlend = vks::initializers::pipelineColorBlendStateCreateInfo(1, &alphaAtt);
 
     VkPipelineColorBlendAttachmentState addAtt{};
     addAtt.blendEnable = VK_TRUE;
-    addAtt.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-    addAtt.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+    addAtt.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA; addAtt.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
     addAtt.colorBlendOp = VK_BLEND_OP_ADD;
-    addAtt.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-    addAtt.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-    addAtt.alphaBlendOp = VK_BLEND_OP_ADD;
-    addAtt.colorWriteMask = 0xF;
+    addAtt.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE; addAtt.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    addAtt.alphaBlendOp = VK_BLEND_OP_ADD; addAtt.colorWriteMask = 0xF;
     auto addBlend = vks::initializers::pipelineColorBlendStateCreateInfo(1, &addAtt);
 
     VkPipelineColorBlendAttachmentState pureAddAtt{};
     pureAddAtt.blendEnable = VK_TRUE;
-    pureAddAtt.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
-    pureAddAtt.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+    pureAddAtt.srcColorBlendFactor = VK_BLEND_FACTOR_ONE; pureAddAtt.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
     pureAddAtt.colorBlendOp = VK_BLEND_OP_ADD;
-    pureAddAtt.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-    pureAddAtt.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-    pureAddAtt.alphaBlendOp = VK_BLEND_OP_ADD;
-    pureAddAtt.colorWriteMask = 0xF;
+    pureAddAtt.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE; pureAddAtt.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    pureAddAtt.alphaBlendOp = VK_BLEND_OP_ADD; pureAddAtt.colorWriteMask = 0xF;
     auto pureAddBlend = vks::initializers::pipelineColorBlendStateCreateInfo(1, &pureAddAtt);
 
     std::vector<VkVertexInputBindingDescription> meshBind = {
@@ -1087,13 +1030,10 @@ void FrankensteinApp::createPipelines() {
         auto emptyCB = vks::initializers::pipelineColorBlendStateCreateInfo(0, nullptr);
         std::vector<VkDynamicState> shDyn = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_DEPTH_BIAS };
         auto shDynState = vks::initializers::pipelineDynamicStateCreateInfo(shDyn);
-
         auto pci = vks::initializers::pipelineCreateInfo(pbrPipeLayout, shadowRenderPass);
-        pci.stageCount = 2; pci.pStages = st.data();
-        pci.pVertexInputState = &meshVI; pci.pInputAssemblyState = &triIA;
-        pci.pViewportState = &vpState; pci.pRasterizationState = &rast;
-        pci.pMultisampleState = &msState; pci.pDepthStencilState = &ds;
-        pci.pColorBlendState = &emptyCB; pci.pDynamicState = &shDynState;
+        pci.stageCount = 2; pci.pStages = st.data(); pci.pVertexInputState = &meshVI; pci.pInputAssemblyState = &triIA;
+        pci.pViewportState = &vpState; pci.pRasterizationState = &rast; pci.pMultisampleState = &msState;
+        pci.pDepthStencilState = &ds; pci.pColorBlendState = &emptyCB; pci.pDynamicState = &shDynState;
         VK_CHECK_RESULT(vkCreateGraphicsPipelines(device, pipelineCache, 1, &pci, nullptr, &shadowPipeline));
     }
 
@@ -1102,7 +1042,6 @@ void FrankensteinApp::createPipelines() {
         auto lci = vks::initializers::pipelineLayoutCreateInfo(&pointFaceSetLayout, 1);
         lci.pushConstantRangeCount = 1; lci.pPushConstantRanges = &pc;
         VK_CHECK_RESULT(vkCreatePipelineLayout(device, &lci, nullptr, &pointShadowPipeLayout));
-
         std::array<VkPipelineShaderStageCreateInfo, 2> st = {
             loadGameShader("point_shadow.vert.spv", VK_SHADER_STAGE_VERTEX_BIT),
             loadGameShader("point_shadow.frag.spv", VK_SHADER_STAGE_FRAGMENT_BIT),
@@ -1110,11 +1049,9 @@ void FrankensteinApp::createPipelines() {
         auto ds = vks::initializers::pipelineDepthStencilStateCreateInfo(VK_TRUE, VK_TRUE, VK_COMPARE_OP_LESS_OR_EQUAL);
         auto emptyCB = vks::initializers::pipelineColorBlendStateCreateInfo(0, nullptr);
         auto pci = vks::initializers::pipelineCreateInfo(pointShadowPipeLayout, pointShadowRenderPass);
-        pci.stageCount = 2; pci.pStages = st.data();
-        pci.pVertexInputState = &meshVI; pci.pInputAssemblyState = &triIA;
-        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone;
-        pci.pMultisampleState = &msState; pci.pDepthStencilState = &ds;
-        pci.pColorBlendState = &emptyCB; pci.pDynamicState = &dynState;
+        pci.stageCount = 2; pci.pStages = st.data(); pci.pVertexInputState = &meshVI; pci.pInputAssemblyState = &triIA;
+        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone; pci.pMultisampleState = &msState;
+        pci.pDepthStencilState = &ds; pci.pColorBlendState = &emptyCB; pci.pDynamicState = &dynState;
         VK_CHECK_RESULT(vkCreateGraphicsPipelines(device, pipelineCache, 1, &pci, nullptr, &pointShadowPipeline));
     }
 
@@ -1125,11 +1062,9 @@ void FrankensteinApp::createPipelines() {
         };
         auto ds = vks::initializers::pipelineDepthStencilStateCreateInfo(VK_TRUE, VK_TRUE, VK_COMPARE_OP_LESS_OR_EQUAL);
         auto pci = vks::initializers::pipelineCreateInfo(pbrPipeLayout, prepassRenderPass);
-        pci.stageCount = 2; pci.pStages = st.data();
-        pci.pVertexInputState = &meshVI; pci.pInputAssemblyState = &triIA;
-        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone;
-        pci.pMultisampleState = &msState; pci.pDepthStencilState = &ds;
-        pci.pColorBlendState = &noBlend; pci.pDynamicState = &dynState;
+        pci.stageCount = 2; pci.pStages = st.data(); pci.pVertexInputState = &meshVI; pci.pInputAssemblyState = &triIA;
+        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone; pci.pMultisampleState = &msState;
+        pci.pDepthStencilState = &ds; pci.pColorBlendState = &noBlend; pci.pDynamicState = &dynState;
         VK_CHECK_RESULT(vkCreateGraphicsPipelines(device, pipelineCache, 1, &pci, nullptr, &prepassPipeline));
     }
 
@@ -1142,11 +1077,9 @@ void FrankensteinApp::createPipelines() {
         };
         auto ds = vks::initializers::pipelineDepthStencilStateCreateInfo(VK_FALSE, VK_FALSE, VK_COMPARE_OP_ALWAYS);
         auto pci = vks::initializers::pipelineCreateInfo(ssaoPipeLayout, ssaoRenderPass);
-        pci.stageCount = 2; pci.pStages = st.data();
-        pci.pVertexInputState = &emptyVI; pci.pInputAssemblyState = &triIA;
-        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone;
-        pci.pMultisampleState = &msState; pci.pDepthStencilState = &ds;
-        pci.pColorBlendState = &noBlend; pci.pDynamicState = &dynState;
+        pci.stageCount = 2; pci.pStages = st.data(); pci.pVertexInputState = &emptyVI; pci.pInputAssemblyState = &triIA;
+        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone; pci.pMultisampleState = &msState;
+        pci.pDepthStencilState = &ds; pci.pColorBlendState = &noBlend; pci.pDynamicState = &dynState;
         VK_CHECK_RESULT(vkCreateGraphicsPipelines(device, pipelineCache, 1, &pci, nullptr, &ssaoPipeline));
     }
     {
@@ -1160,11 +1093,9 @@ void FrankensteinApp::createPipelines() {
         };
         auto ds = vks::initializers::pipelineDepthStencilStateCreateInfo(VK_FALSE, VK_FALSE, VK_COMPARE_OP_ALWAYS);
         auto pci = vks::initializers::pipelineCreateInfo(ssaoBlurPipeLayout, ssaoRenderPass);
-        pci.stageCount = 2; pci.pStages = st.data();
-        pci.pVertexInputState = &emptyVI; pci.pInputAssemblyState = &triIA;
-        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone;
-        pci.pMultisampleState = &msState; pci.pDepthStencilState = &ds;
-        pci.pColorBlendState = &noBlend; pci.pDynamicState = &dynState;
+        pci.stageCount = 2; pci.pStages = st.data(); pci.pVertexInputState = &emptyVI; pci.pInputAssemblyState = &triIA;
+        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone; pci.pMultisampleState = &msState;
+        pci.pDepthStencilState = &ds; pci.pColorBlendState = &noBlend; pci.pDynamicState = &dynState;
         VK_CHECK_RESULT(vkCreateGraphicsPipelines(device, pipelineCache, 1, &pci, nullptr, &ssaoBlurPipeline));
     }
 
@@ -1177,11 +1108,9 @@ void FrankensteinApp::createPipelines() {
         auto dsAlpha  = vks::initializers::pipelineDepthStencilStateCreateInfo(VK_TRUE, VK_FALSE, VK_COMPARE_OP_LESS_OR_EQUAL);
 
         auto pci = vks::initializers::pipelineCreateInfo(pbrPipeLayout, hdrRenderPass);
-        pci.stageCount = 2; pci.pStages = st.data();
-        pci.pVertexInputState = &meshVI; pci.pInputAssemblyState = &triIA;
-        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone;
-        pci.pMultisampleState = &msState; pci.pDepthStencilState = &dsOpaque;
-        pci.pColorBlendState = &noBlend; pci.pDynamicState = &dynState;
+        pci.stageCount = 2; pci.pStages = st.data(); pci.pVertexInputState = &meshVI; pci.pInputAssemblyState = &triIA;
+        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone; pci.pMultisampleState = &msState;
+        pci.pDepthStencilState = &dsOpaque; pci.pColorBlendState = &noBlend; pci.pDynamicState = &dynState;
         VK_CHECK_RESULT(vkCreateGraphicsPipelines(device, pipelineCache, 1, &pci, nullptr, &pbrOpaquePipeline));
 
         pci.pDepthStencilState = &dsAlpha; pci.pColorBlendState = &alphaBlend;
@@ -1205,11 +1134,9 @@ void FrankensteinApp::createPipelines() {
         };
         auto ds = vks::initializers::pipelineDepthStencilStateCreateInfo(VK_FALSE, VK_FALSE, VK_COMPARE_OP_ALWAYS);
         auto pci = vks::initializers::pipelineCreateInfo(skyPipeLayout, hdrRenderPass);
-        pci.stageCount = 2; pci.pStages = st.data();
-        pci.pVertexInputState = &emptyVI; pci.pInputAssemblyState = &triIA;
-        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone;
-        pci.pMultisampleState = &msState; pci.pDepthStencilState = &ds;
-        pci.pColorBlendState = &noBlend; pci.pDynamicState = &dynState;
+        pci.stageCount = 2; pci.pStages = st.data(); pci.pVertexInputState = &emptyVI; pci.pInputAssemblyState = &triIA;
+        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone; pci.pMultisampleState = &msState;
+        pci.pDepthStencilState = &ds; pci.pColorBlendState = &noBlend; pci.pDynamicState = &dynState;
         VK_CHECK_RESULT(vkCreateGraphicsPipelines(device, pipelineCache, 1, &pci, nullptr, &skyPipeline));
 
         pci.renderPass = reflectRenderPass;
@@ -1227,11 +1154,9 @@ void FrankensteinApp::createPipelines() {
         };
         auto ds = vks::initializers::pipelineDepthStencilStateCreateInfo(VK_TRUE, VK_FALSE, VK_COMPARE_OP_LESS_OR_EQUAL);
         auto pci = vks::initializers::pipelineCreateInfo(volPipeLayout, hdrRenderPass);
-        pci.stageCount = 2; pci.pStages = st.data();
-        pci.pVertexInputState = &emptyVI; pci.pInputAssemblyState = &triIA;
-        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone;
-        pci.pMultisampleState = &msState; pci.pDepthStencilState = &ds;
-        pci.pColorBlendState = &addBlend; pci.pDynamicState = &dynState;
+        pci.stageCount = 2; pci.pStages = st.data(); pci.pVertexInputState = &emptyVI; pci.pInputAssemblyState = &triIA;
+        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone; pci.pMultisampleState = &msState;
+        pci.pDepthStencilState = &ds; pci.pColorBlendState = &addBlend; pci.pDynamicState = &dynState;
         VK_CHECK_RESULT(vkCreateGraphicsPipelines(device, pipelineCache, 1, &pci, nullptr, &volPipeline));
     }
 
@@ -1254,11 +1179,9 @@ void FrankensteinApp::createPipelines() {
         };
         auto ds = vks::initializers::pipelineDepthStencilStateCreateInfo(VK_TRUE, VK_FALSE, VK_COMPARE_OP_LESS_OR_EQUAL);
         auto pci = vks::initializers::pipelineCreateInfo(pbrPipeLayout, hdrRenderPass);
-        pci.stageCount = 2; pci.pStages = st.data();
-        pci.pVertexInputState = &vi; pci.pInputAssemblyState = &triIA;
-        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone;
-        pci.pMultisampleState = &msState; pci.pDepthStencilState = &ds;
-        pci.pColorBlendState = &addBlend; pci.pDynamicState = &dynState;
+        pci.stageCount = 2; pci.pStages = st.data(); pci.pVertexInputState = &vi; pci.pInputAssemblyState = &triIA;
+        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone; pci.pMultisampleState = &msState;
+        pci.pDepthStencilState = &ds; pci.pColorBlendState = &addBlend; pci.pDynamicState = &dynState;
         VK_CHECK_RESULT(vkCreateGraphicsPipelines(device, pipelineCache, 1, &pci, nullptr, &firePipeline));
 
         pci.renderPass = reflectRenderPass;
@@ -1288,11 +1211,9 @@ void FrankensteinApp::createPipelines() {
         };
         auto ds = vks::initializers::pipelineDepthStencilStateCreateInfo(VK_TRUE, VK_FALSE, VK_COMPARE_OP_LESS_OR_EQUAL);
         auto pci = vks::initializers::pipelineCreateInfo(billboardPipeLayout, hdrRenderPass);
-        pci.stageCount = 2; pci.pStages = st.data();
-        pci.pVertexInputState = &vi; pci.pInputAssemblyState = &triIA;
-        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone;
-        pci.pMultisampleState = &msState; pci.pDepthStencilState = &ds;
-        pci.pColorBlendState = &alphaBlend; pci.pDynamicState = &dynState;
+        pci.stageCount = 2; pci.pStages = st.data(); pci.pVertexInputState = &vi; pci.pInputAssemblyState = &triIA;
+        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone; pci.pMultisampleState = &msState;
+        pci.pDepthStencilState = &ds; pci.pColorBlendState = &alphaBlend; pci.pDynamicState = &dynState;
         VK_CHECK_RESULT(vkCreateGraphicsPipelines(device, pipelineCache, 1, &pci, nullptr, &particlePipeline));
     }
     {
@@ -1311,11 +1232,9 @@ void FrankensteinApp::createPipelines() {
         };
         auto ds = vks::initializers::pipelineDepthStencilStateCreateInfo(VK_TRUE, VK_FALSE, VK_COMPARE_OP_LESS_OR_EQUAL);
         auto pci = vks::initializers::pipelineCreateInfo(billboardPipeLayout, hdrRenderPass);
-        pci.stageCount = 2; pci.pStages = st.data();
-        pci.pVertexInputState = &vi; pci.pInputAssemblyState = &lineIA;
-        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone;
-        pci.pMultisampleState = &msState; pci.pDepthStencilState = &ds;
-        pci.pColorBlendState = &addBlend; pci.pDynamicState = &dynState;
+        pci.stageCount = 2; pci.pStages = st.data(); pci.pVertexInputState = &vi; pci.pInputAssemblyState = &lineIA;
+        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone; pci.pMultisampleState = &msState;
+        pci.pDepthStencilState = &ds; pci.pColorBlendState = &addBlend; pci.pDynamicState = &dynState;
         VK_CHECK_RESULT(vkCreateGraphicsPipelines(device, pipelineCache, 1, &pci, nullptr, &lightningPipeline));
 
         pci.renderPass = reflectRenderPass;
@@ -1334,11 +1253,9 @@ void FrankensteinApp::createPipelines() {
             loadGameShader("bloom_down.frag.spv", VK_SHADER_STAGE_FRAGMENT_BIT),
         };
         auto pci = vks::initializers::pipelineCreateInfo(bloomPipeLayout, bloomDownRenderPass);
-        pci.stageCount = 2; pci.pStages = stDown.data();
-        pci.pVertexInputState = &emptyVI; pci.pInputAssemblyState = &triIA;
-        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone;
-        pci.pMultisampleState = &msState; pci.pDepthStencilState = &ds;
-        pci.pColorBlendState = &noBlend; pci.pDynamicState = &dynState;
+        pci.stageCount = 2; pci.pStages = stDown.data(); pci.pVertexInputState = &emptyVI; pci.pInputAssemblyState = &triIA;
+        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone; pci.pMultisampleState = &msState;
+        pci.pDepthStencilState = &ds; pci.pColorBlendState = &noBlend; pci.pDynamicState = &dynState;
         VK_CHECK_RESULT(vkCreateGraphicsPipelines(device, pipelineCache, 1, &pci, nullptr, &bloomDownPipeline));
 
         std::array<VkPipelineShaderStageCreateInfo, 2> stUp = {
@@ -1361,11 +1278,9 @@ void FrankensteinApp::createPipelines() {
         };
         auto ds = vks::initializers::pipelineDepthStencilStateCreateInfo(VK_FALSE, VK_FALSE, VK_COMPARE_OP_ALWAYS);
         auto pci = vks::initializers::pipelineCreateInfo(postPipeLayout, renderPass);
-        pci.stageCount = 2; pci.pStages = st.data();
-        pci.pVertexInputState = &emptyVI; pci.pInputAssemblyState = &triIA;
-        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone;
-        pci.pMultisampleState = &msState; pci.pDepthStencilState = &ds;
-        pci.pColorBlendState = &noBlend; pci.pDynamicState = &dynState;
+        pci.stageCount = 2; pci.pStages = st.data(); pci.pVertexInputState = &emptyVI; pci.pInputAssemblyState = &triIA;
+        pci.pViewportState = &vpState; pci.pRasterizationState = &rastNone; pci.pMultisampleState = &msState;
+        pci.pDepthStencilState = &ds; pci.pColorBlendState = &noBlend; pci.pDynamicState = &dynState;
         VK_CHECK_RESULT(vkCreateGraphicsPipelines(device, pipelineCache, 1, &pci, nullptr, &postPipeline));
     }
 }
@@ -1448,8 +1363,14 @@ void FrankensteinApp::updateFrameUBO(uint32_t frameIdx) {
     float hF = static_cast<float>(std::max(1u, height));
     float aspect = wF / hF;
 
-    // Smooth room slide offset eases cleanly into place on room transition!
-    glm::vec3 target(game.roomSlideOffset.x, 0.85f, -0.25f + game.roomSlideOffset.y);
+    glm::vec3 shake(0.0f);
+    if (game.cameraShakeTimer > 0.0f) {
+        float fade = game.cameraShakeTimer * 6.0f;
+        shake.x = std::sin(game.totalTime * 68.0f) * game.cameraShakeAmp * std::min(1.0f, fade);
+        shake.z = std::cos(game.totalTime * 79.0f) * game.cameraShakeAmp * std::min(1.0f, fade);
+    }
+
+    glm::vec3 target(game.roomSlideOffset.x + shake.x, 0.85f, -0.25f + game.roomSlideOffset.y + shake.z);
     glm::vec3 camPos = target + glm::vec3(16.0f, 14.5f, 16.0f);
     float halfH = 7.35f;
     float halfW = halfH * aspect;
@@ -1463,7 +1384,6 @@ void FrankensteinApp::updateFrameUBO(uint32_t frameIdx) {
     glm::mat4 refView = glm::lookAt(refCamPos, refTarget, glm::vec3(0.0f, 1.0f, 0.0f));
     glm::mat4 refViewProj = proj * refView;
 
-    // Low dramatic moonlight angle casting long crisp diagonal shadows across floor & walls!
     glm::vec3 moonDir = glm::normalize(glm::vec3(0.76f, 0.46f, 0.44f));
     glm::mat4 lView = glm::lookAt(moonDir * 24.0f, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
     glm::mat4 lProj = glm::orthoRH(-12.0f, 12.0f, -12.0f, 12.0f, 2.0f, 48.0f);
@@ -1590,25 +1510,11 @@ void FrankensteinApp::buildSceneDraws() {
 
     float floorTex = fk::TEX_FLAGSTONE;
     float wallTex  = fk::TEX_GOTHIC_BRICK;
-    glm::vec3 floorTint(0.88f);
-    glm::vec3 wallTint(0.92f);
-    if (r.zone == fk::ZoneType::Graveyard) {
-        floorTex = fk::TEX_GRAVEYARD_DIRT;
-        wallTex  = fk::TEX_GOTHIC_BRICK;
-        floorTint = glm::vec3(0.85f, 0.90f, 0.82f);
-    } else if (r.zone == fk::ZoneType::Crypt) {
-        floorTex = fk::TEX_CRYPT_STONE;
-        wallTex  = fk::TEX_CRYPT_STONE;
-        floorTint = glm::vec3(0.75f, 0.84f, 0.82f);
-    } else if (r.zone == fk::ZoneType::Sanctuary) {
-        floorTex = fk::TEX_MARBLE;
-        wallTex  = fk::TEX_PLASTER;
-        floorTint = glm::vec3(0.90f, 0.95f, 1.0f);
-    } else if (r.zone == fk::ZoneType::TowerLab) {
-        floorTex = fk::TEX_MARBLE;
-        wallTex  = fk::TEX_GOTHIC_BRICK;
-        floorTint = glm::vec3(0.82f, 0.84f, 0.92f);
-    }
+    glm::vec3 floorTint(0.88f), wallTint(0.92f);
+    if (r.zone == fk::ZoneType::Graveyard) { floorTex = fk::TEX_GRAVEYARD_DIRT; floorTint = {0.85f, 0.90f, 0.82f}; }
+    else if (r.zone == fk::ZoneType::Crypt) { floorTex = fk::TEX_CRYPT_STONE; wallTex = fk::TEX_CRYPT_STONE; floorTint = {0.75f, 0.84f, 0.82f}; }
+    else if (r.zone == fk::ZoneType::Sanctuary) { floorTex = fk::TEX_MARBLE; wallTex = fk::TEX_PLASTER; floorTint = {0.90f, 0.95f, 1.0f}; }
+    else if (r.zone == fk::ZoneType::TowerLab) { floorTex = fk::TEX_MARBLE; floorTint = {0.82f, 0.84f, 0.92f}; }
 
     opaqueDraws.push_back({ fk::MESH_DIORAMA_SKIRT,
         makePC(glm::mat4(1.0f), {0.38f,0.36f,0.42f,1}, {0,0,0,fk::TEX_GOTHIC_BRICK}, 0.95f, 0.0f, 1.0f, fk::MAT_FLAG_WORLD_UV, 0.0f, 0.1f),
@@ -1621,8 +1527,7 @@ void FrankensteinApp::buildSceneDraws() {
             float tileTex = floorTex;
             glm::vec3 tint = floorTint;
             if (r.zone == fk::ZoneType::Graveyard && (std::abs(wx) < 1.6f || std::abs(wz) < 1.5f)) {
-                tileTex = fk::TEX_FLAGSTONE;
-                tint = glm::vec3(0.86f, 0.90f, 0.98f);
+                tileTex = fk::TEX_FLAGSTONE; tint = {0.86f, 0.90f, 0.98f};
             }
             opaqueDraws.push_back({ fk::MESH_FLOOR_TILE,
                 makePC(makeTransform({wx, 0.0f, wz}), glm::vec4(tint, 1.0f), glm::vec4(0,0,0,tileTex), 0.95f, 1.0f, 1.0f, fk::MAT_FLAG_WORLD_UV, 0.03f, 0.12f),
@@ -1651,9 +1556,7 @@ void FrankensteinApp::buildSceneDraws() {
 
         for (int i = 0; i < len; ++i) {
             float coord = (horiz ? fk::ROOM_MIN_X : fk::ROOM_MIN_Z) + (i + 0.5f) * fk::TILE_SIZE;
-            bool inDoor = (door.state != fk::DoorState::Solid) && (std::abs(coord) < fk::DOOR_HALF_W + 0.15f);
-            if (inDoor) continue;
-
+            if ((door.state != fk::DoorState::Solid) && (std::abs(coord) < fk::DOOR_HALF_W + 0.15f)) continue;
             glm::vec3 p = horiz
                 ? glm::vec3(coord, 0.0f, (d == fk::Direction::North) ? fk::ROOM_MIN_Z : fk::ROOM_MAX_Z)
                 : glm::vec3((d == fk::Direction::West) ? fk::ROOM_MIN_X : fk::ROOM_MAX_X, 0.0f, coord);
@@ -1697,7 +1600,6 @@ void FrankensteinApp::buildSceneDraws() {
             }
         }
     };
-
     for (int d = 0; d < 4; ++d) addWallRun(static_cast<fk::Direction>(d));
 
     if (quality < fk::QualityLevel::Fast &&
@@ -1717,10 +1619,10 @@ void FrankensteinApp::buildSceneDraws() {
                 opaqueDraws.push_back({ fk::MESH_GRAVESTONE, makePC(m, {0.72f,0.74f,0.78f,1}, {0,0,0,fk::TEX_GOTHIC_BRICK}, 0.92f, 0.0f) });
                 break;
             case fk::PropType::GraveMound: {
-                // Natural damp dark grave soil + subtle golden pulse on marked diggable graves (no flat yellow oval!)
-                glm::vec3 col = pr.dug ? glm::vec3(0.18f,0.13f,0.09f) : (pr.isMarkedGrave ? glm::vec3(0.32f,0.24f,0.17f) : glm::vec3(0.26f,0.22f,0.18f));
-                glm::vec3 em  = (pr.isMarkedGrave && !pr.dug) ? glm::vec3(0.14f, 0.10f, 0.025f) * (0.55f + 0.45f * std::sin(game.totalTime * 4.0f)) : glm::vec3(0.0f);
-                float sy = pr.dug ? 0.32f : 0.95f;
+                // Mound visibly flattens step-by-step as you dig (0/3 -> 1/3 -> 2/3 -> 3/3)!
+                glm::vec3 col = pr.dug ? glm::vec3(0.16f,0.11f,0.08f) : (pr.isMarkedGrave ? glm::vec3(0.36f,0.26f,0.17f) : glm::vec3(0.26f,0.22f,0.18f));
+                glm::vec3 em  = (pr.isMarkedGrave && !pr.dug) ? glm::vec3(0.22f, 0.16f, 0.035f) * (0.55f + 0.45f * std::sin(game.totalTime * 4.5f)) : glm::vec3(0.0f);
+                float sy = pr.dug ? 0.25f : (0.95f * (1.0f - pr.digProgress * 0.68f));
                 opaqueDraws.push_back({ fk::MESH_GRAVE_MOUND, makePC(makeTransform(pr.pos, pr.yaw, {1, sy, 1}), glm::vec4(col, 1), glm::vec4(em, fk::TEX_GRAVEYARD_DIRT), 1.0f, 0.0f, 1.0f, fk::MAT_FLAG_WORLD_UV), false, true });
                 break;
             }
@@ -1777,9 +1679,7 @@ void FrankensteinApp::buildSceneDraws() {
                 alphaDraws.push_back({ fk::MESH_PUDDLE, makePC(m, {0.5f,0.6f,0.85f,0.86f}, {0,0,0,fk::TEX_EMISSIVE_GLASS}, 0.06f, 0.0f, 1.0f, fk::MAT_FLAG_PUDDLE), false, false });
                 break;
             case fk::PropType::Moonbeam:
-                if (quality < fk::QualityLevel::Fast) {
-                    volItems.push_back({ { glm::vec4(pr.pos, pr.scale.x * 1.15f), glm::vec4(0.54f, 0.68f, 1.0f, 0.0f) } });
-                }
+                if (quality < fk::QualityLevel::Fast) volItems.push_back({ { glm::vec4(pr.pos, pr.scale.x * 1.15f), glm::vec4(0.54f, 0.68f, 1.0f, 0.0f) } });
                 break;
             case fk::PropType::IronGate:
                 opaqueDraws.push_back({ fk::MESH_IRON_GATE, makePC(m, {0.55f,0.58f,0.64f,1}, {0,0,0,fk::TEX_WROUGHT_IRON}, 0.45f, 0.92f) });
@@ -1816,8 +1716,7 @@ void FrankensteinApp::buildSceneDraws() {
 
     if (r.prisoner.present && !r.prisoner.freed) {
         float sway = std::sin(game.totalTime * 2.2f) * 0.04f;
-        glm::mat4 pm = makeTransform(r.prisoner.pos + glm::vec3(0, sway, 0), 0.0f);
-        opaqueDraws.push_back({ fk::MESH_PRISONER, makePC(pm, {0.72f,0.68f,0.60f,1}, {0.10f,0.08f,0.05f,fk::TEX_FABRIC}, 0.9f, 0.0f, 1.0f, fk::MAT_FLAG_VELVET) });
+        opaqueDraws.push_back({ fk::MESH_PRISONER, makePC(makeTransform(r.prisoner.pos + glm::vec3(0, sway, 0)), {0.72f,0.68f,0.60f,1}, {0.10f,0.08f,0.05f,fk::TEX_FABRIC}, 0.9f, 0.0f, 1.0f, fk::MAT_FLAG_VELVET) });
     }
 
     for (const auto& pk : r.pickups) {
@@ -1853,92 +1752,131 @@ void FrankensteinApp::buildSceneDraws() {
         }
     }
 
+    // Enemies with visceral squash/cower/recoil reaction when bonked!
+    const float PI = glm::pi<float>();
     for (const auto& e : game.enemies) {
         float bob = (e.type == fk::EnemyType::Ghost) ? 0.0f : std::abs(std::sin(e.animPhase)) * 0.08f;
-        float jitter = (e.stunTimer > 0.0f) ? std::sin(game.totalTime * 42.0f) * 0.08f : 0.0f;
-        glm::mat4 em = makeTransform(e.pos + glm::vec3(jitter, bob, 0.0f), e.yaw);
-        glm::vec3 stunGlow = (e.stunTimer > 0.0f) ? glm::vec3(0.8f, 0.6f, 0.25f) : glm::vec3(0.0f);
+        float recoil = glm::clamp(e.hitReactTimer / 0.90f, 0.0f, 1.0f);
+        float cower = (e.stunTimer > 0.0f) ? std::max(0.45f * std::min(1.0f, e.stunTimer), recoil) : 0.0f;
+        float scaleY = 1.0f - 0.36f * cower;
+        float scaleXZ = 1.0f + 0.22f * cower;
+        float jitter = (cower > 0.0f) ? std::sin(game.totalTime * 48.0f) * 0.07f * (0.4f + recoil) : 0.0f;
+        float backTilt = -0.48f * recoil;
+
+        glm::mat4 em = makeTransform(e.pos + glm::vec3(jitter, bob * (1.0f - cower), 0.0f), (recoil > 0.1f) ? e.hitReactYaw : e.yaw);
+        em = glm::rotate(em, backTilt, glm::vec3(1.0f, 0.0f, 0.0f));
+        em = glm::scale(em, glm::vec3(scaleXZ, scaleY, scaleXZ));
+
+        glm::vec3 hitFlash = (recoil > 0.45f) ? glm::vec3(1.0f, 0.85f, 0.42f) * (recoil - 0.35f) : glm::vec3(0.0f);
 
         if (e.type == fk::EnemyType::Ghost) {
             alphaDraws.push_back({ fk::MESH_GHOST,
-                makePC(em, {0.24f,0.68f,0.56f,0.72f}, glm::vec4(glm::vec3(0.08f,0.42f,0.34f) + stunGlow * 0.5f, fk::TEX_FABRIC), 0.5f, 0.0f, 1.0f, fk::MAT_FLAG_GHOST, 0.0f, 0.9f, 0.07f),
+                makePC(em, {0.24f,0.68f,0.56f,0.72f}, glm::vec4(glm::vec3(0.08f,0.42f,0.34f) + hitFlash, fk::TEX_FABRIC), 0.5f, 0.0f, 1.0f, fk::MAT_FLAG_GHOST, 0.0f, 0.9f, 0.07f),
                 false, true });
         } else if (e.type == fk::EnemyType::Skeleton) {
             opaqueDraws.push_back({ fk::MESH_SKELETON,
-                makePC(em, {0.68f,0.61f,0.48f,1.0f}, glm::vec4(stunGlow * 0.45f, fk::TEX_BONE_FLESH), 0.78f, 0.0f, 1.0f, 0.0f, 0.0f, 0.45f) });
+                makePC(em, {0.68f,0.61f,0.48f,1.0f}, glm::vec4(hitFlash * 0.9f, fk::TEX_BONE_FLESH), 0.78f, 0.0f, 1.0f, 0.0f, 0.0f, 0.45f) });
         } else {
             opaqueDraws.push_back({ fk::MESH_GHOUL,
-                makePC(em, {0.46f,0.60f,0.44f,1.0f}, glm::vec4(glm::vec3(0.14f,0.06f,0.03f) + stunGlow * 0.4f, fk::TEX_FABRIC), 0.85f, 0.0f, 1.0f, fk::MAT_FLAG_VELVET, 0.0f, 0.45f) });
+                makePC(em, {0.46f,0.60f,0.44f,1.0f}, glm::vec4(glm::vec3(0.14f,0.06f,0.03f) + hitFlash * 0.8f, fk::TEX_FABRIC), 0.85f, 0.0f, 1.0f, fk::MAT_FLAG_VELVET, 0.0f, 0.45f) });
         }
     }
 
-    // ------------------------------------------------------------------------
-    // Articulated Bride of Frankenstein with FULL Action Animations & Held Item!
-    // ------------------------------------------------------------------------
+    // ========================================================================
+    // Sculpted Bride of Frankenstein + NATURAL LOW Tool Grip + Bash/Dig Stances!
+    // ========================================================================
     {
-        const float PI = glm::pi<float>();
         float p = (game.playerAnimDuration > 0.01f && game.playerAnimTimer > 0.0f)
-            ? glm::clamp(1.0f - (game.playerAnimTimer / game.playerAnimDuration), 0.0f, 1.0f)
-            : 0.0f;
+            ? glm::clamp(1.0f - (game.playerAnimTimer / game.playerAnimDuration), 0.0f, 1.0f) : 0.0f;
 
-        float walkBob = game.playerMoving ? std::abs(std::sin(game.playerWalkPhase)) * 0.095f : std::sin(game.totalTime * 2.6f) * 0.022f;
+        float walkBob = game.playerMoving ? std::abs(std::sin(game.playerWalkPhase)) * 0.085f : std::sin(game.totalTime * 2.6f) * 0.018f;
         float bodyY = walkBob;
-        float bodyPitch = game.playerMoving ? 0.08f : 0.0f;
-        float bodyTwist = game.playerMoving ? std::sin(game.playerWalkPhase) * 0.10f : 0.0f;
+        float bodyPitch = game.playerMoving ? 0.07f : 0.0f;
+        float bodyTwist = game.playerMoving ? std::sin(game.playerWalkPhase) * 0.09f : 0.0f;
         float dressScaleY = 1.0f;
-        float hairTiltZ = game.playerMoving ? std::sin(game.playerWalkPhase) * 0.07f : 0.0f;
+        float hairTiltZ = game.playerMoving ? std::sin(game.playerWalkPhase) * 0.06f : 0.0f;
 
-        // Right-hand tool transform in Bride local space (+Z = forward, +X = left, -X = right side facing camera nicely)
-        glm::vec3 handPos(0.36f, 0.96f, 0.24f);
-        float itemPitch = 0.25f;
-        float itemRoll = -0.25f;
-        float itemYaw = 0.0f;
+        // Matches her newly sculpted right hand at (+0.28, 0.84, +0.24)
+        glm::vec3 handPos(0.28f, 0.84f, 0.24f);
+        // Natural relaxed LOW carry: blade down near ground, NOT sticking above head!
+        float itemPitch = 1.05f;
+        float itemRoll  = -0.18f;
+        float itemYaw   = 0.0f;
 
-        if (game.playerAnim == fk::PlayerAnim::Swing) {
+        // Automatic battle-ready stance when an enemy approaches!
+        if (game.combatReady && game.playerAnim != fk::PlayerAnim::Bash && game.playerAnim != fk::PlayerAnim::Pickup) {
+            handPos = glm::vec3(0.32f, 1.06f, 0.30f);
+            itemPitch = 0.08f; // raised poised vertically ready to bonk heads!
+            itemRoll = -0.32f;
+            bodyPitch += 0.10f;
+        }
+
+        if (game.playerAnim == fk::PlayerAnim::Bash) {
+            // High overhead wind-up -> explosive smash straight onto enemy's head!
             if (p < 0.30f) {
                 float u = p / 0.30f;
-                bodyPitch -= 0.14f * u;
-                bodyTwist -= 0.38f * u;
-                handPos += glm::vec3(0.06f * u, 0.48f * u, -0.14f * u);
-                itemPitch = -1.25f * u + 0.25f * (1.0f - u);
-            } else if (p < 0.58f) {
-                float u = (p - 0.30f) / 0.28f;
-                bodyPitch += 0.36f * u - 0.14f * (1.0f - u);
-                bodyTwist += 0.48f * u - 0.38f * (1.0f - u);
-                handPos += glm::vec3(-0.08f * u, 0.48f * (1.0f - u) - 0.26f * u, 0.48f * u);
-                itemPitch = -1.25f * (1.0f - u) + 1.48f * u;
+                bodyPitch -= 0.18f * u;
+                bodyTwist -= 0.42f * u;
+                handPos = glm::vec3(0.30f + 0.08f * u, 1.06f + 0.56f * u, 0.22f - 0.18f * u);
+                itemPitch = -1.35f * u + 0.15f * (1.0f - u);
+            } else if (p < 0.54f) {
+                float u = (p - 0.30f) / 0.24f;
+                bodyPitch += 0.42f * u - 0.18f * (1.0f - u);
+                bodyTwist += 0.44f * u - 0.42f * (1.0f - u);
+                handPos = glm::vec3(0.38f - 0.18f * u, 1.62f * (1.0f - u) + 0.92f * u, 0.04f + 0.62f * u);
+                itemPitch = -1.35f * (1.0f - u) + 1.88f * u;
             } else {
-                float u = (p - 0.58f) / 0.42f;
-                bodyPitch += 0.36f * (1.0f - u);
-                bodyTwist += 0.48f * (1.0f - u);
-                handPos += glm::vec3(-0.08f * (1.0f - u), -0.26f * (1.0f - u), 0.48f * (1.0f - u));
-                itemPitch = 1.48f * (1.0f - u) + 0.25f * u;
+                float u = (p - 0.54f) / 0.46f;
+                bodyPitch += 0.42f * (1.0f - u);
+                bodyTwist += 0.44f * (1.0f - u);
+                handPos = glm::vec3(0.20f * (1.0f - u) + 0.30f * u, 0.92f * (1.0f - u) + 1.02f * u, 0.66f * (1.0f - u) + 0.28f * u);
+                itemPitch = 1.88f * (1.0f - u) + 0.22f * u;
             }
-            hairTiltZ += std::sin(p * PI * 2.0f) * 0.14f;
+            hairTiltZ += std::sin(p * PI * 2.0f) * 0.16f;
+        } else if (game.playerAnim == fk::PlayerAnim::Swing) {
+            // Natural low digging / scooping arc toward the grave dirt!
+            if (p < 0.32f) {
+                float u = p / 0.32f;
+                bodyPitch += 0.12f * u;
+                handPos += glm::vec3(0.02f * u, 0.18f * u, -0.06f * u);
+                itemPitch = 0.55f * u + 1.05f * (1.0f - u);
+            } else if (p < 0.60f) {
+                float u = (p - 0.32f) / 0.28f;
+                bodyPitch += 0.42f * u + 0.12f * (1.0f - u);
+                bodyY -= 0.14f * u;
+                handPos += glm::vec3(-0.04f * u, -0.26f * u, 0.38f * u);
+                itemPitch = 0.55f * (1.0f - u) + 1.65f * u;
+            } else {
+                float u = (p - 0.60f) / 0.40f;
+                bodyPitch += 0.42f * (1.0f - u);
+                bodyY -= 0.14f * (1.0f - u);
+                handPos += glm::vec3(-0.04f * (1.0f - u), -0.26f * (1.0f - u), 0.38f * (1.0f - u));
+                itemPitch = 1.65f * (1.0f - u) + 1.05f * u;
+            }
         } else if (game.playerAnim == fk::PlayerAnim::Pickup) {
             float bend = std::sin(p * PI);
             bodyY -= 0.26f * bend;
             bodyPitch += 0.85f * bend;
             dressScaleY = 1.0f - 0.22f * bend;
-            handPos += glm::vec3(0.0f, -0.58f * bend, 0.42f * bend);
-            itemPitch = 1.0f * bend;
+            handPos += glm::vec3(0.0f, -0.45f * bend, 0.38f * bend);
+            itemPitch = 1.15f;
         } else if (game.playerAnim == fk::PlayerAnim::Unlock) {
             float reach = std::sin(p * PI);
-            bodyPitch += 0.18f * reach;
-            handPos += glm::vec3(-0.06f * reach, 0.18f * reach, 0.46f * reach);
-            itemPitch = 1.55f * reach;
+            bodyPitch += 0.16f * reach;
+            handPos += glm::vec3(-0.06f * reach, 0.18f * reach, 0.44f * reach);
+            itemPitch = 1.50f * reach;
             itemRoll = p * 3.14f;
         } else if (game.playerAnim == fk::PlayerAnim::Drink) {
             float tilt = std::sin(p * PI);
-            bodyPitch -= 0.24f * tilt;
-            handPos += glm::vec3(-0.22f * tilt, 0.56f * tilt, 0.08f * tilt);
-            itemPitch = -1.65f * tilt;
+            bodyPitch -= 0.22f * tilt;
+            handPos += glm::vec3(-0.18f * tilt, 0.56f * tilt, 0.06f * tilt);
+            itemPitch = -1.55f * tilt;
         } else if (game.playerMoving) {
-            handPos.z += std::sin(game.playerWalkPhase) * 0.14f;
-            handPos.y += std::abs(std::cos(game.playerWalkPhase)) * 0.06f;
+            handPos.z += std::sin(game.playerWalkPhase) * 0.10f;
+            handPos.y += std::abs(std::cos(game.playerWalkPhase)) * 0.04f;
         }
 
-        glm::mat4 baseM = makeTransform(game.playerPos + glm::vec3(0.0f, bodyY, 0.0f), game.playerYaw + bodyTwist);
+        glm::mat4 baseM  = makeTransform(game.playerPos + glm::vec3(0.0f, bodyY, 0.0f), game.playerYaw + bodyTwist);
         glm::mat4 upperM = glm::rotate(baseM, bodyPitch, glm::vec3(1.0f, 0.0f, 0.0f));
         glm::mat4 dressM = glm::scale(baseM, glm::vec3(1.0f, dressScaleY, 1.0f));
         glm::mat4 hairM  = glm::rotate(upperM, hairTiltZ, glm::vec3(0.0f, 0.0f, 1.0f));
@@ -1946,13 +1884,14 @@ void FrankensteinApp::buildSceneDraws() {
         glm::vec3 invTint = (game.invulnTimer > 0.0f && (static_cast<int>(game.totalTime * 16.0f) & 1))
             ? glm::vec3(1.0f, 0.42f, 0.42f) : glm::vec3(1.0f);
 
-        opaqueDraws.push_back({ fk::MESH_BRIDE_DRESS,  makePC(dressM, glm::vec4(glm::vec3(0.88f,0.88f,0.92f) * invTint, 1), glm::vec4(0.03f,0.03f,0.06f,fk::TEX_FABRIC), 0.86f, 0.0f, 1.0f, fk::MAT_FLAG_VELVET, 0.0f, 0.65f) });
-        opaqueDraws.push_back({ fk::MESH_BRIDE_TORSO,  makePC(upperM, glm::vec4(glm::vec3(0.94f,0.86f,0.82f) * invTint, 1), glm::vec4(0,0,0,fk::TEX_BONE_FLESH), 0.52f, 0.0f, 1.0f, fk::MAT_FLAG_SSS, 0.0f, 0.55f) });
-        opaqueDraws.push_back({ fk::MESH_BRIDE_HEAD,   makePC(upperM, glm::vec4(glm::vec3(0.98f,0.90f,0.86f) * invTint, 1), glm::vec4(0,0,0,fk::TEX_BONE_FLESH), 0.45f, 0.0f, 1.0f, fk::MAT_FLAG_SSS, 0.0f, 0.60f) });
-        opaqueDraws.push_back({ fk::MESH_BRIDE_HAIR,   makePC(hairM,  glm::vec4(glm::vec3(0.09f,0.08f,0.11f) * invTint, 1), glm::vec4(0,0,0,fk::TEX_FABRIC), 0.60f, 0.12f, 1.0f, 0.0f, 0.0f, 0.55f) });
-        opaqueDraws.push_back({ fk::MESH_BRIDE_STREAK, makePC(hairM,  glm::vec4(glm::vec3(1.0f,0.99f,0.96f), 1), glm::vec4(0.24f,0.28f,0.40f,fk::TEX_FABRIC), 0.42f, 0.0f, 1.0f, 0.0f, 0.0f, 0.8f) });
+        // Rich sculpted Bride materials (porcelain SSS skin, raven glossy hair, silver streaks, ivory velvet gown)
+        opaqueDraws.push_back({ fk::MESH_BRIDE_DRESS,  makePC(dressM, glm::vec4(glm::vec3(0.88f,0.86f,0.92f) * invTint, 1), glm::vec4(0.03f,0.03f,0.06f,fk::TEX_FABRIC), 0.82f, 0.0f, 1.0f, fk::MAT_FLAG_VELVET, 0.0f, 0.65f) });
+        opaqueDraws.push_back({ fk::MESH_BRIDE_TORSO,  makePC(upperM, glm::vec4(glm::vec3(0.97f,0.89f,0.84f) * invTint, 1), glm::vec4(0,0,0,fk::TEX_BONE_FLESH), 0.48f, 0.0f, 1.0f, fk::MAT_FLAG_SSS, 0.0f, 0.50f) });
+        opaqueDraws.push_back({ fk::MESH_BRIDE_HEAD,   makePC(upperM, glm::vec4(glm::vec3(0.98f,0.90f,0.85f) * invTint, 1), glm::vec4(0,0,0,fk::TEX_BONE_FLESH), 0.44f, 0.0f, 1.0f, fk::MAT_FLAG_SSS, 0.0f, 0.55f) });
+        opaqueDraws.push_back({ fk::MESH_BRIDE_HAIR,   makePC(hairM,  glm::vec4(glm::vec3(0.07f,0.06f,0.09f) * invTint, 1), glm::vec4(0,0,0,fk::TEX_FABRIC), 0.50f, 0.16f, 1.0f, 0.0f, 0.0f, 0.55f) });
+        opaqueDraws.push_back({ fk::MESH_BRIDE_STREAK, makePC(hairM,  glm::vec4(glm::vec3(1.0f,0.99f,0.96f), 1), glm::vec4(0.24f,0.28f,0.40f,fk::TEX_FABRIC), 0.40f, 0.0f, 1.0f, 0.0f, 0.0f, 0.80f) });
 
-        // Clearly visible Held Item in Bride's right hand!
+        // Held item pivoted at EXACT shaft midpoint inside her right hand!
         fk::ItemType held = logic.activeHeldItem(game);
         if (held != fk::ItemType::None && held != fk::ItemType::Lamp) {
             glm::mat4 itemM = glm::translate(baseM, handPos);
@@ -1961,30 +1900,35 @@ void FrankensteinApp::buildSceneDraws() {
             itemM = glm::rotate(itemM, itemRoll, glm::vec3(0, 0, 1));
 
             if (held == fk::ItemType::Spade) {
-                itemM = glm::scale(itemM, glm::vec3(1.02f));
-                opaqueDraws.push_back({ fk::MESH_SPADE, makePC(itemM, {0.92f,0.88f,0.82f,1}, {0.14f,0.12f,0.08f,fk::TEX_WROUGHT_IRON}, 0.36f, 0.82f, 1.0f, 0.0f, 0.0f, 0.7f) });
+                itemM = glm::translate(itemM, glm::vec3(0.0f, -0.46f, 0.0f));
+                itemM = glm::scale(itemM, glm::vec3(0.95f));
+                opaqueDraws.push_back({ fk::MESH_SPADE, makePC(itemM, {0.92f,0.88f,0.82f,1}, {0.10f,0.09f,0.06f,fk::TEX_WROUGHT_IRON}, 0.36f, 0.82f, 1.0f, 0.0f, 0.0f, 0.7f) });
             } else if (held == fk::ItemType::Pickaxe) {
-                itemM = glm::scale(itemM, glm::vec3(0.98f));
-                opaqueDraws.push_back({ fk::MESH_PICKAXE, makePC(itemM, {0.88f,0.90f,0.96f,1}, {0.14f,0.16f,0.22f,fk::TEX_WROUGHT_IRON}, 0.34f, 0.90f, 1.0f, 0.0f, 0.0f, 0.7f) });
+                itemM = glm::translate(itemM, glm::vec3(0.0f, -0.40f, 0.0f));
+                itemM = glm::scale(itemM, glm::vec3(0.92f));
+                opaqueDraws.push_back({ fk::MESH_PICKAXE, makePC(itemM, {0.88f,0.90f,0.96f,1}, {0.12f,0.14f,0.20f,fk::TEX_WROUGHT_IRON}, 0.34f, 0.90f, 1.0f, 0.0f, 0.0f, 0.7f) });
             } else if (fk::itemToKeyColor(held) != fk::KeyColor::None) {
                 glm::vec3 kc = fk::keyColorRGB(fk::itemToKeyColor(held));
-                itemM = glm::scale(itemM, glm::vec3(1.25f));
+                itemM = glm::translate(itemM, glm::vec3(0.18f, -0.34f, 0.0f));
+                itemM = glm::scale(itemM, glm::vec3(1.15f));
                 opaqueDraws.push_back({ fk::MESH_KEY, makePC(itemM, glm::vec4(kc, 1), glm::vec4(kc * 0.95f, fk::TEX_BRASS), 0.20f, 0.94f, 1.0f, 0.0f, 0.0f, 0.85f) });
             } else if (held == fk::ItemType::Elixir) {
-                itemM = glm::scale(itemM, glm::vec3(0.95f));
+                itemM = glm::translate(itemM, glm::vec3(0.0f, -0.22f, 0.0f));
+                itemM = glm::scale(itemM, glm::vec3(0.92f));
                 opaqueDraws.push_back({ fk::MESH_ELIXIR, makePC(itemM, {0.28f,0.98f,0.86f,1}, {0.28f,1.15f,0.98f,fk::TEX_EMISSIVE_GLASS}, 0.12f, 0.1f) });
             } else if (held == fk::ItemType::Fuse) {
-                itemM = glm::scale(itemM, glm::vec3(0.92f));
+                itemM = glm::translate(itemM, glm::vec3(0.0f, -0.30f, 0.0f));
+                itemM = glm::scale(itemM, glm::vec3(0.88f));
                 opaqueDraws.push_back({ fk::MESH_FUSE, makePC(itemM, {0.98f,0.86f,0.36f,1}, {0.75f,0.48f,1.45f,fk::TEX_BRASS}, 0.22f, 0.92f) });
             }
         }
 
-        // Storm Lamp always carried in Bride's left hand once collected!
+        // Storm Lamp hangs naturally from her sculpted left hand ring!
         if (game.hasLamp) {
-            glm::vec3 lampWorld = glm::vec3(baseM * glm::vec4(-0.44f, 0.94f, 0.20f, 1.0f));
-            glm::mat4 lm = makeTransform(lampWorld, game.playerYaw, glm::vec3(0.60f));
+            glm::vec3 lampWorld = glm::vec3(baseM * glm::vec4(-0.29f, 0.60f, 0.23f, 1.0f));
+            glm::mat4 lm = makeTransform(lampWorld, game.playerYaw, glm::vec3(0.55f));
             opaqueDraws.push_back({ fk::MESH_LAMP, makePC(lm, {1.0f,0.82f,0.42f,1}, {0.42f,0.26f,0.06f,fk::TEX_BRASS}, 0.25f, 0.88f) });
-            addFlame(lampWorld + glm::vec3(0.0f, 0.08f, 0.0f), 0.16f, 0.30f, 8.8f, 1.75f);
+            addFlame(lampWorld + glm::vec3(0.0f, 0.10f, 0.0f), 0.16f, 0.30f, 8.8f, 1.75f);
         }
     }
 }
@@ -2007,7 +1951,7 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
     uint32_t lCount = static_cast<uint32_t>(std::min<size_t>(game.lightningVerts.size(), fk::MAX_LIGHTNING_VERTS));
     if (lCount > 0) memcpy(lightningBuffers[frameIdx].mapped, game.lightningVerts.data(), lCount * sizeof(fk::LightningVertex));
 
-    // PASS 1: Directional Moonlight Shadow Map
+    // PASS 1: Moonlight Shadow Map
     {
         VkClearValue shClear{}; shClear.depthStencil = { 1.0f, 0 };
         VkRenderPassBeginInfo rpbi = vks::initializers::renderPassBeginInfo();
@@ -2022,7 +1966,6 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
         vkCmdSetDepthBias(cmd, 1.25f, 0.0f, 1.75f);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipeline);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pbrPipeLayout, 0, 1, &sceneDescSets[frameIdx], 0, nullptr);
-
         for (const auto& dc : opaqueDraws) {
             if (!dc.castsShadow) continue;
             const auto& m = meshes[dc.mesh]; if (m.indexCount == 0) continue;
@@ -2034,19 +1977,17 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
         vkCmdEndRenderPass(cmd);
     }
 
-    // PASS 2: Point-Light Cubemap Shadow (ULTRA only!)
+    // PASS 2: Point-Light Cubemap Shadow (ULTRA only)
     if (quality == fk::QualityLevel::Ultra) {
         VkClearValue shClear{}; shClear.depthStencil = { 1.0f, 0 };
         VkViewport vp = vks::initializers::viewport(float(fk::POINT_SHADOW_SIZE), float(fk::POINT_SHADOW_SIZE), 0.0f, 1.0f);
         VkRect2D sc = vks::initializers::rect2D(fk::POINT_SHADOW_SIZE, fk::POINT_SHADOW_SIZE, 0, 0);
         bool hasPointLight = (currentUBO.pointShadowPosRad.w > 0.1f);
-
         for (uint32_t f = 0; f < 6; ++f) {
             VkRenderPassBeginInfo rpbi = vks::initializers::renderPassBeginInfo();
             rpbi.renderPass = pointShadowRenderPass; rpbi.framebuffer = pointShadowRT.faceFBs[f];
             rpbi.renderArea = { {0, 0}, {fk::POINT_SHADOW_SIZE, fk::POINT_SHADOW_SIZE} };
             rpbi.clearValueCount = 1; rpbi.pClearValues = &shClear;
-
             vkCmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
             if (hasPointLight) {
                 vkCmdSetViewport(cmd, 0, 1, &vp); vkCmdSetScissor(cmd, 0, 1, &sc);
@@ -2065,7 +2006,7 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
         }
     }
 
-    // PASS 3 & 4: Prepass + Half-Res SSAO + Blur (ULTRA & BALANCED)
+    // PASS 3 & 4: Prepass + SSAO + Blur (ULTRA & BALANCED)
     if (quality < fk::QualityLevel::Fast) {
         std::array<VkClearValue, 2> clears{};
         clears[0].color = { {0.0f, 0.0f, 1.0f, 1.0f} }; clears[1].depthStencil = { 1.0f, 0 };
@@ -2073,7 +2014,6 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
         rpbi.renderPass = prepassRenderPass; rpbi.framebuffer = prepassFB;
         rpbi.renderArea = { {0, 0}, {prepassNormalRT.width, prepassNormalRT.height} };
         rpbi.clearValueCount = 2; rpbi.pClearValues = clears.data();
-
         vkCmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
         VkViewport vp = vks::initializers::viewport(float(prepassNormalRT.width), float(prepassNormalRT.height), 0.0f, 1.0f);
         VkRect2D sc = vks::initializers::rect2D(prepassNormalRT.width, prepassNormalRT.height, 0, 0);
@@ -2123,7 +2063,7 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
         vkCmdEndRenderPass(cmd);
     }
 
-    // PASS 5: Half-Res Planar Mirror Reflection (ULTRA & BALANCED)
+    // PASS 5: Planar Mirror Reflection (ULTRA & BALANCED)
     if (quality < fk::QualityLevel::Fast) {
         std::array<VkClearValue, 2> clears{};
         clears[0].color = { {0.008f, 0.010f, 0.022f, 1.0f} }; clears[1].depthStencil = { 1.0f, 0 };
@@ -2131,7 +2071,6 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
         rpbi.renderPass = reflectRenderPass; rpbi.framebuffer = reflectFB;
         rpbi.renderArea = { {0, 0}, {reflectWidth, reflectHeight} };
         rpbi.clearValueCount = 2; rpbi.pClearValues = clears.data();
-
         vkCmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
         VkViewport vp = vks::initializers::viewport(float(reflectWidth), float(reflectHeight), 0.0f, 1.0f);
         VkRect2D sc = vks::initializers::rect2D(reflectWidth, reflectHeight, 0, 0);
@@ -2191,7 +2130,6 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
         rpbi.renderPass = hdrRenderPass; rpbi.framebuffer = hdrFB;
         rpbi.renderArea = { {0, 0}, {hdrColorRT.width, hdrColorRT.height} };
         rpbi.clearValueCount = 2; rpbi.pClearValues = clears.data();
-
         vkCmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
         VkViewport vp = vks::initializers::viewport(float(hdrColorRT.width), float(hdrColorRT.height), 0.0f, 1.0f);
         VkRect2D sc = vks::initializers::rect2D(hdrColorRT.width, hdrColorRT.height, 0, 0);
@@ -2258,7 +2196,7 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
         vkCmdEndRenderPass(cmd);
     }
 
-    // PASS 7: Dual-Kawase HDR Bloom (5 mips ULTRA, 4 BALANCED, 3 FAST)
+    // PASS 7: Dual-Kawase HDR Bloom
     {
         uint32_t mipCount = (quality == fk::QualityLevel::Ultra) ? fk::BLOOM_MIP_COUNT
                           : (quality == fk::QualityLevel::Balanced ? 4u : 3u);
@@ -2272,7 +2210,6 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
             vkCmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
             vkCmdSetViewport(cmd, 0, 1, &vp); vkCmdSetScissor(cmd, 0, 1, &sc);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, bloomDownPipeline);
-
             VkDescriptorSet srcSet = (m == 0) ? bloomSrcHDRSet : bloomMipSets[m - 1];
             uint32_t srcW = (m == 0) ? hdrColorRT.width : bloomMips[m - 1].width;
             uint32_t srcH = (m == 0) ? hdrColorRT.height : bloomMips[m - 1].height;
@@ -2307,7 +2244,7 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
         }
     }
 
-    // PASS 8: Swapchain Composite + Room Transition Fade + ImGui HUD
+    // PASS 8: Swapchain Composite + ImGui HUD
     {
         std::array<VkClearValue, 2> clears{};
         clears[0].color = { {0.0f, 0.0f, 0.0f, 1.0f} }; clears[1].depthStencil = { 1.0f, 0 };
@@ -2315,7 +2252,6 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
         rpbi.renderPass = renderPass; rpbi.framebuffer = frameBuffers[currentImageIndex];
         rpbi.renderArea = { {0, 0}, {width, height} };
         rpbi.clearValueCount = 2; rpbi.pClearValues = clears.data();
-
         vkCmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
         VkViewport vp = vks::initializers::viewport(float(width), float(height), 0.0f, 1.0f);
         VkRect2D sc = vks::initializers::rect2D(width, height, 0, 0);
@@ -2336,10 +2272,7 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
         vkCmdPushConstants(cmd, postPipeLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(postPC), &postPC);
         vkCmdDraw(cmd, 3, 1, 0, 0);
 
-        if (uiInitialized) {
-            ui.draw(cmd, frameIdx);
-        }
-
+        if (uiInitialized) ui.draw(cmd, frameIdx);
         vkCmdEndRenderPass(cmd);
     }
 
@@ -2364,6 +2297,85 @@ void FrankensteinApp::updateGameHUD() {
     const float H = static_cast<float>(height);
     const ImGuiWindowFlags noDecor = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse;
 
+    // ------------------------------------------------------------------------
+    // Diegetic 3D->2D World Markers: DIG HERE [E] + Progress Bar, Dizzy Stars, HP & BONK!
+    // ------------------------------------------------------------------------
+    if (game.phase == fk::GamePhase::Playing && game.roomTransitionFade < 0.35f) {
+        ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(W, H), ImGuiCond_Always);
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+        ImGui::Begin("##WorldMarkers", nullptr, noDecor | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+        ImDrawList* wdl = ImGui::GetWindowDrawList();
+
+        // 1. Marked Grave Digging Marker & Progress Bar
+        for (const auto& pr : r.props) {
+            if (pr.type != fk::PropType::GraveMound || !pr.isMarkedGrave || pr.dug) continue;
+            ImVec2 sp;
+            float bob = std::sin(game.totalTime * 5.0f) * 5.0f;
+            if (!worldToScreen(pr.pos + glm::vec3(0.0f, 0.95f, 0.0f), currentUBO.viewProj, W, H, sp)) continue;
+
+            float dPlayer = glm::distance(glm::vec2(game.playerPos.x, game.playerPos.z), glm::vec2(pr.pos.x, pr.pos.z));
+            ImVec2 tip(sp.x, sp.y + bob);
+            wdl->AddTriangleFilled(ImVec2(tip.x - 8, tip.y - 12), ImVec2(tip.x + 8, tip.y - 12), tip, IM_COL32(255, 214, 72, 235));
+
+            if (pr.digProgress > 0.01f || dPlayer < 3.4f) {
+                float bw = 64.0f, bh = 9.0f;
+                ImVec2 a(sp.x - bw * 0.5f, sp.y - 30.0f);
+                ImVec2 b(a.x + bw, a.y + bh);
+                wdl->AddRectFilled(a, b, IM_COL32(14, 12, 18, 220), 3.0f);
+                wdl->AddRectFilled(ImVec2(a.x + 1, a.y + 1), ImVec2(a.x + 1 + (bw - 2) * pr.digProgress, b.y - 1), IM_COL32(255, 206, 64, 250), 2.0f);
+                wdl->AddRect(a, b, IM_COL32(240, 200, 100, 240), 3.0f, 0, 1.2f);
+                int step = static_cast<int>(std::round(pr.digProgress * 3.0f));
+                char dBuf[24];
+                snprintf(dBuf, sizeof(dBuf), "DIG %d/3", step);
+                ImVec2 ts = ImGui::CalcTextSize(dBuf);
+                wdl->AddText(ImVec2(sp.x - ts.x * 0.5f + 1, a.y - 16), IM_COL32(0, 0, 0, 220), dBuf);
+                wdl->AddText(ImVec2(sp.x - ts.x * 0.5f,     a.y - 17), IM_COL32(255, 228, 120, 255), dBuf);
+            } else {
+                const char* lbl = "DIG";
+                ImVec2 ts = ImGui::CalcTextSize(lbl);
+                wdl->AddText(ImVec2(sp.x - ts.x * 0.5f + 1, sp.y + bob - 29), IM_COL32(0, 0, 0, 210), lbl);
+                wdl->AddText(ImVec2(sp.x - ts.x * 0.5f,     sp.y + bob - 30), IM_COL32(255, 224, 108, 235), lbl);
+            }
+        }
+
+        // 2. Stunned Enemy Dizzy Stars & Injured HP Pips
+        for (const auto& e : game.enemies) {
+            ImVec2 hpPos;
+            if (!worldToScreen(e.pos + glm::vec3(0.0f, 2.05f, 0.0f), currentUBO.viewProj, W, H, hpPos)) continue;
+            if (e.stunTimer > 0.0f) {
+                for (int k = 0; k < 3; ++k) {
+                    float ang = game.totalTime * 6.5f + static_cast<float>(k) * 2.094f;
+                    ImVec2 st(hpPos.x + std::cos(ang) * 16.0f, hpPos.y + std::sin(ang) * 5.5f);
+                    wdl->AddCircleFilled(st, 3.8f, IM_COL32(255, 232, 92, 250));
+                }
+            }
+            if (e.hp < 3) {
+                for (int h = 0; h < 3; ++h) {
+                    ImVec2 pc(hpPos.x - 14.0f + h * 14.0f, hpPos.y - 14.0f);
+                    wdl->AddCircleFilled(pc, 4.0f, (h < e.hp) ? IM_COL32(240, 72, 72, 240) : IM_COL32(36, 26, 28, 190));
+                    wdl->AddCircle(pc, 4.0f, IM_COL32(220, 190, 150, 200), 8, 1.0f);
+                }
+            }
+        }
+
+        // 3. Rising BONK! / SMASHED! Impact Popup
+        if (game.bonkTimer > 0.0f && !game.bonkText.empty()) {
+            ImVec2 bp;
+            float rise = (0.72f - game.bonkTimer) * 0.9f;
+            if (worldToScreen(game.bonkWorldPos + glm::vec3(0.0f, rise, 0.0f), currentUBO.viewProj, W, H, bp)) {
+                int alpha = static_cast<int>(std::min(1.0f, game.bonkTimer * 2.2f) * 255.0f);
+                ImVec2 ts = ImGui::CalcTextSize(game.bonkText.c_str());
+                wdl->AddText(ImVec2(bp.x - ts.x * 0.5f + 2, bp.y + 2), IM_COL32(0, 0, 0, alpha), game.bonkText.c_str());
+                wdl->AddText(ImVec2(bp.x - ts.x * 0.5f,     bp.y),     IM_COL32(255, 224, 72, alpha), game.bonkText.c_str());
+            }
+        }
+
+        ImGui::End();
+        ImGui::PopStyleColor(2);
+    }
+
     if (game.phase == fk::GamePhase::Title) {
         ImGui::SetNextWindowPos(ImVec2(W * 0.5f, H * 0.42f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSize(ImVec2(540, 0));
@@ -2379,15 +2391,15 @@ void FrankensteinApp::updateGameHUD() {
         ImGui::TextColored(ImVec4(0.75f, 0.78f, 0.92f, 0.95f), "%s", sub);
         ImGui::Separator();
         ImGui::Spacing();
-        ImGui::TextWrapped("Explore 36 gothic rooms. Walk onto items to collect them automatically. Gather all 5 Organs & the Tesla Fuse to awaken Frankie. Stand inside the 3 glowing Sanctuaries to calm your heart.");
+        ImGui::TextWrapped("Explore 36 gothic rooms. Walk onto items to collect them automatically. Dig sparkling graves (3 hits) and bash enemies on the head with [E]! Gather 5 Organs & the Tesla Fuse.");
         ImGui::Spacing();
-        ImGui::TextColored(ImVec4(0.86f, 0.88f, 0.98f, 0.95f), "WASD: Move  |  E/Space: Swing/Use  |  Tab: Item  |  F1: Quality  |  Esc: Pause");
+        ImGui::TextColored(ImVec4(0.86f, 0.88f, 0.98f, 0.95f), "WASD: Move  |  E/Space: Dig/Bash/Use  |  Tab: Item  |  F1: Quality  |  Esc: Pause");
         ImGui::Spacing();
         ImGui::SetCursorPosX((540.0f - 220.0f) * 0.5f);
         if (ImGui::Button("PLAY  [ENTER / SPACE]", ImVec2(220, 40))) pendingInput.startPressed = true;
         ImGui::End();
     } else {
-        // TOP-LEFT: ECG Pulse + Clickable Quality Preset Pill
+        // TOP-LEFT: ECG + Quality Pill
         ImGui::SetNextWindowPos(ImVec2(14, 14), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(246, 112));
         ImGui::Begin("##ECG", nullptr, noDecor | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
@@ -2417,11 +2429,11 @@ void FrankensteinApp::updateGameHUD() {
         if (ImGui::Button(qBuf, ImVec2(gw, 22.0f))) cycleQuality();
         ImGui::End();
 
-        // TOP-CENTER: Organs Status + Clear Objective Guidance Banner!
+        // TOP-CENTER: Organs + Dynamic Objective
         ImGui::SetNextWindowPos(ImVec2(W * 0.5f, 14), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
-        ImGui::SetNextWindowSize(ImVec2(450, 72));
+        ImGui::SetNextWindowSize(ImVec2(468, 72));
         ImGui::Begin("##Organs", nullptr, noDecor | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-        ImGui::SetCursorPosX(22.0f);
+        ImGui::SetCursorPosX(28.0f);
         for (int i = 0; i < static_cast<int>(fk::OrganType::Count); ++i) {
             bool got = game.organsCollected[i];
             if (i > 0) ImGui::SameLine(0.0f, 18.0f);
@@ -2432,7 +2444,7 @@ void FrankensteinApp::updateGameHUD() {
         ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.50f, 0.98f), "%s", game.objectiveText.c_str());
         ImGui::End();
 
-        // TOP-RIGHT: Castle Map with Corridor Connection Lines!
+        // TOP-RIGHT: Map with Corridors
         ImGui::SetNextWindowPos(ImVec2(W - 14, 14), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
         ImGui::SetNextWindowSize(ImVec2(158, 156));
         ImGui::Begin("##Map", nullptr, noDecor | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
@@ -2460,8 +2472,6 @@ void FrankensteinApp::updateGameHUD() {
                     c = IM_COL32(112, 46, 152, pulse);
                 }
                 mdl->AddRectFilled(a, b, c, 2.5f);
-
-                // Draw open/locked doorway connectors for visited rooms!
                 if (vis) {
                     if (gx + 1 < fk::GRID_W && rm.doors[static_cast<int>(fk::Direction::East)].state != fk::DoorState::Solid) {
                         ImU32 dc = (rm.doors[static_cast<int>(fk::Direction::East)].state == fk::DoorState::Open)
@@ -2482,7 +2492,7 @@ void FrankensteinApp::updateGameHUD() {
         }
         ImGui::End();
 
-        // BOTTOM-LEFT: Room Name + Zone + Clear Tool Status Icons
+        // BOTTOM-LEFT: Room + Tool Badges
         ImGui::SetNextWindowPos(ImVec2(14, H - 14), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
         ImGui::SetNextWindowSize(ImVec2(290, 86));
         ImGui::Begin("##Room", nullptr, noDecor | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
@@ -2497,37 +2507,32 @@ void FrankensteinApp::updateGameHUD() {
             { game.hasFuse,    fk::ItemType::Fuse,    "FUSE" },
         };
         for (int i = 0; i < 4; ++i) {
-            ImVec2 a(tp.x + i * 68.0f, tp.y + 3.0f);
-            ImVec2 b(a.x + 62.0f, a.y + 30.0f);
+            ImVec2 a(tp.x + i * 68.0f, tp.y + 3.0f), b(a.x + 62.0f, a.y + 30.0f);
             tdl->AddRectFilled(a, b, tools[i].has ? IM_COL32(42, 36, 22, 235) : IM_COL32(14, 16, 22, 190), 3.0f);
             tdl->AddRect(a, b, tools[i].has ? IM_COL32(235, 195, 96, 240) : IM_COL32(72, 70, 84, 130), 3.0f, 0, tools[i].has ? 1.6f : 1.0f);
-            if (tools[i].has) {
-                drawItemIcon(tdl, tools[i].it, ImVec2(a.x + 15.0f, a.y + 15.0f), 22.0f);
-            }
+            if (tools[i].has) drawItemIcon(tdl, tools[i].it, ImVec2(a.x + 15.0f, a.y + 15.0f), 22.0f);
             tdl->AddText(ImVec2(a.x + 28.0f, a.y + 8.0f), tools[i].has ? IM_COL32(255, 240, 195, 255) : IM_COL32(108, 108, 122, 175), tools[i].lbl);
         }
         ImGui::End();
 
-        // BOTTOM-RIGHT: Crisp Icon-Slot RPG Inventory Bar!
+        // BOTTOM-RIGHT: Icon-Slot Inventory Bar
         fk::ItemType activeItem = logic.activeHeldItem(game);
         ImGui::SetNextWindowPos(ImVec2(W - 14, H - 14), ImGuiCond_Always, ImVec2(1.0f, 1.0f));
         ImGui::SetNextWindowSize(ImVec2(416, 98));
         ImGui::Begin("##Inv", nullptr, noDecor | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-        ImGui::TextColored(ImVec4(0.95f, 0.86f, 0.56f, 1.0f), "IN HAND [TAB]: %s",
-            activeItem == fk::ItemType::None ? "Empty" : fk::itemName(activeItem));
+        ImGui::TextColored(ImVec4(0.95f, 0.86f, 0.56f, 1.0f), "IN HAND [TAB]: %s%s",
+            activeItem == fk::ItemType::None ? "Empty" : fk::itemName(activeItem),
+            (game.combatReady && (activeItem == fk::ItemType::Spade || activeItem == fk::ItemType::Pickaxe)) ? "  [COMBAT!]" : "");
         ImVec2 ip = ImGui::GetCursorScreenPos();
         ImDrawList* idl = ImGui::GetWindowDrawList();
         const int maxVis = 7;
         const float slotSz = 48.0f, slotGap = 8.0f;
         for (int i = 0; i < maxVis; ++i) {
-            ImVec2 a(ip.x + i * (slotSz + slotGap), ip.y + 4.0f);
-            ImVec2 b(a.x + slotSz, a.y + slotSz);
+            ImVec2 a(ip.x + i * (slotSz + slotGap), ip.y + 4.0f), b(a.x + slotSz, a.y + slotSz);
             bool hasSlot = (i < static_cast<int>(game.inventory.size()));
             bool sel = hasSlot && (i == game.selectedSlot);
-
             idl->AddRectFilled(a, b, sel ? IM_COL32(58, 46, 26, 245) : IM_COL32(14, 16, 24, 215), 4.0f);
             idl->AddRect(a, b, sel ? IM_COL32(255, 214, 92, 255) : IM_COL32(115, 102, 74, 170), 4.0f, 0, sel ? 2.6f : 1.0f);
-
             if (hasSlot) {
                 fk::ItemType it = game.inventory[i];
                 drawItemIcon(idl, it, ImVec2(a.x + slotSz * 0.5f, a.y + slotSz * 0.42f), 36.0f);
@@ -2539,12 +2544,12 @@ void FrankensteinApp::updateGameHUD() {
         }
         ImGui::End();
 
-        // Brief fading Room Banner when entering a new room!
+        // Room Entry Banner (clean translucent gothic box, no NoBackground flag)
         if (game.roomBannerTimer > 0.0f && game.transitionState == 0) {
             float a = std::min(1.0f, game.roomBannerTimer * 0.85f);
-            ImGui::SetNextWindowPos(ImVec2(W * 0.5f, 114), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+            ImGui::SetNextWindowPos(ImVec2(W * 0.5f, 108), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
             ImGui::Begin("##Banner", nullptr, noDecor | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-            ImGui::SetWindowFontScale(1.35f);
+            ImGui::SetWindowFontScale(1.30f);
             ImGui::TextColored(ImVec4(0.98f, 0.92f, 0.72f, a), "%s", r.name.c_str());
             ImGui::SetWindowFontScale(1.0f);
             ImGui::End();

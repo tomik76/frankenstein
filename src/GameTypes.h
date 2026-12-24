@@ -157,10 +157,11 @@ enum class GamePhase : uint8_t {
 enum class PlayerAnim : uint8_t {
     Idle   = 0,
     Walk   = 1,
-    Swing  = 2,
-    Pickup = 3,
-    Unlock = 4,
-    Drink  = 5
+    Swing  = 2, // Digging / idle tool swing
+    Bash   = 3, // Overhead enemy bonk!
+    Pickup = 4,
+    Unlock = 5,
+    Drink  = 6
 };
 
 enum class QualityLevel : uint8_t {
@@ -399,6 +400,7 @@ struct PropInstance {
     float radius = 0.45f;
     bool isMarkedGrave = false;
     bool dug = false;
+    float digProgress = 0.0f; // 0..1 (3 spade hits!)
     ItemType graveLoot = ItemType::None;
 };
 
@@ -459,6 +461,9 @@ struct EnemyEntity {
     bool alert = false;
     float attackCooldown = 0.0f;
     float stunTimer = 0.0f;
+    float hitReactTimer = 0.0f; // squash/cower/recoil reaction when bonked!
+    float hitReactYaw = 0.0f;
+    int hp = 3;
 };
 
 // ============================================================================
@@ -475,7 +480,7 @@ struct ParticleVertex {
     glm::vec3 pos;
     float size;
     glm::vec4 color;
-    uint32_t kind; // 0=rain, 1=ember, 2=dust, 3=ectoplasm, 4=spark, 5=splash ring, 6=smoke wisp
+    uint32_t kind;
     float pad0, pad1, pad2;
 };
 static_assert(sizeof(ParticleVertex) == 48, "ParticleVertex must be 48 bytes");
@@ -503,24 +508,23 @@ struct GPULight {
 };
 static_assert(sizeof(GPULight) == 32, "GPULight must be 32 bytes");
 
-// std140 FrameUBO (1040 bytes exact)
 struct FrameUBO {
-    glm::mat4 view;               // offset 0
-    glm::mat4 proj;               // offset 64
-    glm::mat4 invProj;            // offset 128
-    glm::mat4 viewProj;           // offset 192
-    glm::mat4 lightViewProj;      // offset 256
-    glm::mat4 reflectViewProj;    // offset 320
-    glm::vec4 camPosTime;         // offset 384: xyz = camPos, w = totalTime
-    glm::vec4 screenParams;       // offset 400: x = w, y = h, z = 1/w, w = 1/h
-    glm::vec4 moonDirIntensity;   // offset 416: xyz = dir to moon, w = intensity
-    glm::vec4 moonColorFlash;     // offset 432: xyz = color, w = lightningFlash
-    glm::vec4 ambientFogDensity;  // offset 448: xyz = ambient, w = fogDensity
-    glm::vec4 fogColorDarkness;   // offset 464: xyz = fogColor, w = darkness
-    glm::vec4 playerPosLamp;      // offset 480: xyz = player pos, w = hasLamp?1:0
-    glm::vec4 pointShadowPosRad;  // offset 496: xyz = point shadow light pos, w = radius
-    glm::ivec4 counts;            // offset 512: x = lightCount, y = outdoor, z = sanctuary, w = victory | (quality << 1)
-    GPULight lights[MAX_GPU_LIGHTS]; // offset 528 (16 * 32 = 512 bytes)
+    glm::mat4 view;
+    glm::mat4 proj;
+    glm::mat4 invProj;
+    glm::mat4 viewProj;
+    glm::mat4 lightViewProj;
+    glm::mat4 reflectViewProj;
+    glm::vec4 camPosTime;
+    glm::vec4 screenParams;
+    glm::vec4 moonDirIntensity;
+    glm::vec4 moonColorFlash;
+    glm::vec4 ambientFogDensity;
+    glm::vec4 fogColorDarkness;
+    glm::vec4 playerPosLamp;
+    glm::vec4 pointShadowPosRad;
+    glm::ivec4 counts;
+    GPULight lights[MAX_GPU_LIGHTS];
 };
 static_assert(sizeof(FrameUBO) == 528 + 512, "FrameUBO std140 size mismatch");
 
@@ -548,11 +552,10 @@ struct PointShadowPushConstants {
 };
 static_assert(sizeof(PointShadowPushConstants) == 80, "PointShadowPushConstants must be 80 bytes");
 
-// Push constant for Post-process composite (48 bytes)
 struct PostPushConstants {
-    glm::vec4 params0; // x = bpmNorm, y = heartbeatPulse, z = lightningFlash, w = time
-    glm::vec4 params1; // x = exposure (neg = apply sRGB), y = bloomStrength, z = vignette, w = gameOverFade
-    glm::vec4 params2; // x = roomTransitionFade [0..1], yzw = reserved
+    glm::vec4 params0;
+    glm::vec4 params1;
+    glm::vec4 params2;
 };
 static_assert(sizeof(PostPushConstants) == 48, "PostPushConstants must be 48 bytes");
 

@@ -48,7 +48,6 @@ void GameLogic::addItem(GameState& s, ItemType item) {
     if (item == ItemType::Fuse)    s.hasFuse = true;
 
     s.inventory.push_back(item);
-    // Auto-select newly collected usable tools/keys so player immediately sees it in hand!
     if (item != ItemType::Lamp) {
         s.selectedSlot = static_cast<int>(s.inventory.size()) - 1;
     } else if (s.inventory.size() == 1) {
@@ -86,9 +85,9 @@ void GameLogic::spawnBurst(GameState& s, glm::vec3 center, glm::vec4 color, int 
         p.pos = center + glm::vec3((randFloat(s) - 0.5f) * 0.45f, randFloat(s) * 0.35f, (randFloat(s) - 0.5f) * 0.45f);
         p.vel = glm::vec3((randFloat(s) - 0.5f) * speed * 1.4f, speed * (0.45f + randFloat(s) * 0.85f), (randFloat(s) - 0.5f) * speed * 1.4f);
         p.color = color;
-        p.size = (kind == 1 || kind == 3 || kind == 4) ? 0.065f : 0.11f;
+        p.size = (kind == 1 || kind == 3 || kind == 4) ? 0.068f : 0.115f;
         p.life = 0.0f;
-        p.maxLife = 0.45f + randFloat(s) * 0.38f;
+        p.maxLife = 0.42f + randFloat(s) * 0.38f;
         p.kind = kind;
         s.particles.push_back(p);
     }
@@ -125,6 +124,12 @@ void GameLogic::init(GameState& s) {
     s.playerAnim = PlayerAnim::Idle;
     s.playerAnimTimer = 0.0f;
     s.swingImpactDone = false;
+    s.combatReady = false;
+    s.bashTargetIdx = -1;
+    s.cameraShakeTimer = 0.0f;
+    s.cameraShakeAmp = 0.0f;
+    s.bonkTimer = 0.0f;
+    s.bonkText.clear();
     s.transitionState = 0;
     s.roomTransitionFade = 0.0f;
     s.pendingRoomId = -1;
@@ -142,7 +147,7 @@ void GameLogic::init(GameState& s) {
 void GameLogic::restart(GameState& s) {
     init(s);
     s.phase = GamePhase::Playing;
-    pushToast(s, "Walk onto items to pick them up. Press E to swing/use!");
+    pushToast(s, "Walk onto items to pick up. Press E to dig (3x) or bash enemies!");
 }
 
 void GameLogic::beginRoomTransition(GameState& s, int targetRoom, Direction entryFromDoor) {
@@ -150,7 +155,7 @@ void GameLogic::beginRoomTransition(GameState& s, int targetRoom, Direction entr
     s.pendingRoomId = targetRoom;
     s.pendingEntryDir = entryFromDoor;
     s.pendingSpawnPos = WorldData::spawnPosForEntry(entryFromDoor);
-    s.transitionState = 1; // Fade out quickly to black
+    s.transitionState = 1;
     s.playerMoving = false;
 }
 
@@ -160,6 +165,8 @@ void GameLogic::enterRoom(GameState& s, int roomId, glm::vec3 spawnPos) {
     s.playerPos = spawnPos;
     s.roomBannerTimer = 2.8f;
     s.enemies.clear();
+    s.bashTargetIdx = -1;
+    s.combatReady = false;
 
     const RoomData& r = s.world.getRoom(roomId);
     for (size_t i = 0; i < r.enemySpawns.size(); ++i) {
@@ -171,6 +178,7 @@ void GameLogic::enterRoom(GameState& s, int roomId, glm::vec3 spawnPos) {
         e.patrolB = sp.patrolB;
         e.animPhase = static_cast<float>(i) * 1.73f;
         e.goingToB = true;
+        e.hp = 3;
         s.enemies.push_back(e);
     }
 
@@ -253,15 +261,17 @@ void GameLogic::updateMovement(GameState& s, const InputState& in, float dt) {
     if (in.right) move += scrRight;
     if (in.left)  move -= scrRight;
 
-    // Slow down briefly during crouch/pickup so it feels weighty
     float speedMul = (s.playerAnim == PlayerAnim::Pickup) ? 0.35f
-                   : (s.playerAnim == PlayerAnim::Swing ? 0.65f : 1.0f);
+                   : ((s.playerAnim == PlayerAnim::Swing || s.playerAnim == PlayerAnim::Bash) ? 0.55f : 1.0f);
     const float speed = 5.4f * speedMul;
 
     if (glm::length(move) > 0.01f) {
         move = glm::normalize(move);
         s.playerPos += move * speed * dt;
-        s.playerYaw = std::atan2(move.x, move.z);
+        // Keep facing enemy only during active Bash wind-up/strike
+        if (s.playerAnim != PlayerAnim::Bash) {
+            s.playerYaw = std::atan2(move.x, move.z);
+        }
         s.playerWalkPhase += dt * 12.5f;
         s.playerMoving = true;
     } else {
@@ -270,7 +280,6 @@ void GameLogic::updateMovement(GameState& s, const InputState& in, float dt) {
 
     resolveCollisions(s, s.playerPos, 0.36f);
 
-    // Check doorway transitions (trigger smooth fade + directional slide!)
     const RoomData& r = s.world.getRoom(s.currentRoom);
     auto tryExit = [&](Direction d) {
         const DoorInfo& di = r.doors[static_cast<int>(d)];
@@ -318,36 +327,73 @@ void GameLogic::updateActionAnim(GameState& s, float dt) {
         s.playerAnimTimer = std::max(0.0f, s.playerAnimTimer - dt);
         float progress = 1.0f - (s.playerAnimTimer / std::max(s.playerAnimDuration, 0.05f));
 
-        // Mid-swing impact: dirt puff + knockback/stun nearby enemies!
+        // Overhead BASH impact on enemy head!
+        if (s.playerAnim == PlayerAnim::Bash && !s.swingImpactDone && progress >= 0.42f) {
+            s.swingImpactDone = true;
+            glm::vec3 fwd(std::sin(s.playerYaw), 0.0f, std::cos(s.playerYaw));
+            bool hitAny = false;
+            bool isHeavy = (s.animItem == ItemType::Spade || s.animItem == ItemType::Pickaxe);
+
+            for (size_t i = 0; i < s.enemies.size(); ) {
+                EnemyEntity& e = s.enemies[i];
+                glm::vec3 d = e.pos - s.playerPos;
+                d.y = 0.0f;
+                float dist = glm::length(d);
+                if (dist < 2.65f) {
+                    hitAny = true;
+                    glm::vec3 push = (dist > 0.01f) ? (d / dist) : fwd;
+                    e.pos += push * (isHeavy ? 1.55f : 0.95f);
+                    if (e.type != EnemyType::Ghost) resolveCollisions(s, e.pos, 0.38f);
+                    e.hitReactTimer = 0.90f;
+                    e.hitReactYaw = std::atan2(-push.x, -push.z);
+                    e.stunTimer = isHeavy ? 1.65f : 0.95f;
+                    if (isHeavy) e.hp--;
+
+                    glm::vec3 headPos = e.pos + glm::vec3(0.0f, 1.48f, 0.0f);
+                    spawnBurst(s, headPos,
+                        e.type == EnemyType::Ghost ? glm::vec4(0.32f, 0.96f, 0.80f, 0.95f) : glm::vec4(1.0f, 0.82f, 0.28f, 0.95f),
+                        16, 4, 2.8f);
+
+                    s.cameraShakeTimer = 0.14f;
+                    s.cameraShakeAmp = isHeavy ? 0.26f : 0.14f;
+                    s.bonkWorldPos = headPos + glm::vec3(0.0f, 0.35f, 0.0f);
+                    s.bonkTimer = 0.72f;
+                    s.bpm = std::max(BPM_BASE, s.bpm - 6.0f);
+
+                    if (e.hp <= 0) {
+                        s.bonkText = (e.type == EnemyType::Ghost) ? "BANISHED!" : "SMASHED!";
+                        spawnBurst(s, e.pos + glm::vec3(0.0f, 0.85f, 0.0f),
+                            e.type == EnemyType::Ghost ? glm::vec4(0.30f, 0.95f, 0.78f, 0.85f) : glm::vec4(0.75f, 0.68f, 0.56f, 0.9f),
+                            26, (e.type == EnemyType::Ghost ? 3u : 6u), 2.4f);
+                        s.bpm = std::max(BPM_BASE, s.bpm - 10.0f);
+                        pushToast(s, e.type == EnemyType::Ghost ? "Ghost banished!" : "Enemy defeated!", 1.8f);
+                        s.enemies.erase(s.enemies.begin() + static_cast<std::ptrdiff_t>(i));
+                        continue;
+                    } else {
+                        s.bonkText = isHeavy ? "BONK!" : "THWACK!";
+                    }
+                }
+                ++i;
+            }
+            if (!hitAny) {
+                spawnBurst(s, s.playerPos + fwd * 0.95f + glm::vec3(0, 0.12f, 0),
+                    glm::vec4(0.55f, 0.48f, 0.38f, 0.65f), 6, 2, 1.2f);
+            }
+        }
+
+        // Regular ground/dig swing impact puff
         if (s.playerAnim == PlayerAnim::Swing && !s.swingImpactDone && progress >= 0.45f) {
             s.swingImpactDone = true;
             glm::vec3 fwd(std::sin(s.playerYaw), 0.0f, std::cos(s.playerYaw));
-            glm::vec3 strikePos = s.playerPos + fwd * 0.95f;
-
+            glm::vec3 strikePos = s.playerPos + fwd * 0.90f;
             if (s.animItem == ItemType::Spade || s.animItem == ItemType::Pickaxe) {
-                spawnBurst(s, strikePos + glm::vec3(0, 0.1f, 0),
-                    glm::vec4(0.62f, 0.54f, 0.42f, 0.78f), 10, 2, 1.6f);
-
-                for (auto& e : s.enemies) {
-                    glm::vec3 d = e.pos - s.playerPos;
-                    d.y = 0.0f;
-                    float dist = glm::length(d);
-                    if (dist < 2.15f && e.stunTimer <= 0.0f) {
-                        glm::vec3 push = (dist > 0.01f) ? (d / dist) : fwd;
-                        e.pos += push * 1.45f;
-                        e.stunTimer = 1.05f;
-                        if (e.type != EnemyType::Ghost) resolveCollisions(s, e.pos, 0.38f);
-                        spawnBurst(s, e.pos + glm::vec3(0, 0.9f, 0),
-                            e.type == EnemyType::Ghost ? glm::vec4(0.35f, 1.0f, 0.82f, 0.95f) : glm::vec4(1.0f, 0.78f, 0.35f, 0.95f),
-                            14, 4, 2.5f);
-                        s.bpm = std::max(BPM_BASE, s.bpm - 5.0f);
-                        pushToast(s, e.type == EnemyType::Ghost ? "Dispersed ghost briefly!" : "Knocked back!", 1.4f);
-                    }
-                }
+                spawnBurst(s, strikePos + glm::vec3(0, 0.12f, 0),
+                    glm::vec4(0.52f, 0.42f, 0.30f, 0.82f), 10, 2, 1.7f);
             }
         }
 
         if (s.playerAnimTimer <= 0.0f) {
+            s.bashTargetIdx = -1;
             s.playerAnim = s.playerMoving ? PlayerAnim::Walk : PlayerAnim::Idle;
         }
     } else {
@@ -360,6 +406,21 @@ void GameLogic::updatePrompt(GameState& s) {
     const RoomData& r = s.world.getRoom(s.currentRoom);
     const glm::vec3 pp = s.playerPos;
 
+    // 1. Enemy bash hint takes priority!
+    if (!s.inSanctuary) {
+        for (const auto& e : s.enemies) {
+            if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(e.pos.x, e.pos.z)) < 2.65f) {
+                ItemType held = activeHeldItem(s);
+                if (held == ItemType::Spade || held == ItemType::Pickaxe)
+                    s.actionPrompt = std::string("[E] BASH HEAD with ") + itemName(held) + "!";
+                else
+                    s.actionPrompt = "[E] Repel enemy!";
+                return;
+            }
+        }
+    }
+
+    // 2. Doors
     for (int d = 0; d < 4; ++d) {
         const DoorInfo& di = r.doors[d];
         if (di.state == DoorState::Locked || di.state == DoorState::Cracked) {
@@ -367,46 +428,52 @@ void GameLogic::updatePrompt(GameState& s) {
             if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(dp.x, dp.z)) < 2.35f) {
                 if (di.state == DoorState::Locked) {
                     ItemType needed = keyColorToItem(di.lockColor);
-                    if (hasItem(s, needed))
-                        s.actionPrompt = std::string("[E] Unlock with ") + itemName(needed);
-                    else
-                        s.actionPrompt = std::string("Locked — find ") + itemName(needed);
+                    s.actionPrompt = hasItem(s, needed)
+                        ? (std::string("[E] Unlock with ") + itemName(needed))
+                        : (std::string("Locked — find ") + itemName(needed));
                 } else {
-                    if (s.hasPickaxe) s.actionPrompt = "[E] Smash cracked wall (Pickaxe)";
-                    else s.actionPrompt = "Cracked wall — find Iron Pickaxe";
+                    s.actionPrompt = s.hasPickaxe ? "[E] Smash cracked wall (Pickaxe)" : "Cracked wall — find Iron Pickaxe";
                 }
                 return;
             }
         }
     }
 
+    // 3. Graves (marked vs empty stone grave feedback!)
     for (const auto& pr : r.props) {
-        if (pr.type == PropType::GraveMound && pr.isMarkedGrave && !pr.dug) {
-            if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(pr.pos.x, pr.pos.z)) < 1.8f) {
-                if (s.hasSpade) s.actionPrompt = "[E] Dig marked grave (Spade)";
-                else s.actionPrompt = "Fresh grave — get Gravedigger Spade";
+        if (pr.type == PropType::GraveMound && !pr.dug) {
+            if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(pr.pos.x, pr.pos.z)) < 2.15f) {
+                if (pr.isMarkedGrave) {
+                    if (s.hasSpade) {
+                        int step = static_cast<int>(std::round(pr.digProgress * 3.0f));
+                        s.actionPrompt = "[E] Dig grave (" + std::to_string(step) + "/3)";
+                    } else {
+                        s.actionPrompt = "Marked grave — get Gravedigger Spade";
+                    }
+                } else {
+                    s.actionPrompt = "Empty grave (look for golden sparkles!)";
+                }
                 return;
             }
         }
     }
 
-    if (r.prisoner.present && !r.prisoner.freed) {
-        if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.prisoner.pos.x, r.prisoner.pos.z)) < 2.5f) {
-            s.actionPrompt = "[E] Speak to Prisoner";
-            return;
-        }
+    if (r.prisoner.present && !r.prisoner.freed &&
+        glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.prisoner.pos.x, r.prisoner.pos.z)) < 2.5f) {
+        s.actionPrompt = "[E] Speak to Prisoner";
+        return;
     }
 
     if ((r.hasSwitchConsole && glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.switchPos.x, r.switchPos.z)) < 2.3f) ||
         (r.hasFrankieSlab && glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.slabPos.x, r.slabPos.z)) < 2.6f)) {
         int oc = organCount(s);
-        if (oc == 5 && s.hasFuse) s.actionPrompt = "[E] THROW SWITCH — AWAKEN HIM!";
-        else s.actionPrompt = "Need " + std::to_string(5 - oc) + " more organ(s)" + (s.hasFuse ? "" : " & Tesla Fuse");
+        s.actionPrompt = (oc == 5 && s.hasFuse)
+            ? "[E] THROW SWITCH — AWAKEN HIM!"
+            : ("Need " + std::to_string(5 - oc) + " more organ(s)" + (s.hasFuse ? "" : " & Tesla Fuse"));
         return;
     }
 
-    ItemType held = activeHeldItem(s);
-    if (held == ItemType::Elixir && s.bpm > BPM_BASE + 15.0f) {
+    if (activeHeldItem(s) == ItemType::Elixir && s.bpm > BPM_BASE + 15.0f) {
         s.actionPrompt = "[E] Drink Calming Elixir (-75 BPM)";
     }
 }
@@ -414,9 +481,9 @@ void GameLogic::updatePrompt(GameState& s) {
 void GameLogic::updateObjective(GameState& s) {
     int oc = organCount(s);
     if (!s.hasSpade) {
-        s.objectiveText = "GOAL: Grab the Spade here in the South Gatehouse Path";
+        s.objectiveText = "GOAL: Grab the Spade here in South Gatehouse Path";
     } else if (!hasItem(s, ItemType::KeyIron) && s.world.getRoom(WorldData::roomId(2, 4)).doors[static_cast<int>(Direction::North)].state == DoorState::Locked) {
-        s.objectiveText = "GOAL: Go East to Tomb Row & dig the glowing grave [E] for the Iron Key";
+        s.objectiveText = "GOAL: Go East to Tomb Row & dig the sparkling grave [E x3] for Iron Key";
     } else if (!s.hasLamp) {
         s.objectiveText = "GOAL: Grab the Storm Lamp in Misty Courtyard (needed for dark Crypts)";
     } else if (!s.hasPickaxe) {
@@ -426,15 +493,36 @@ void GameLogic::updateObjective(GameState& s) {
             (s.hasFuse ? " (Fuse OK)" : " + Find Tesla Fuse (Dynamo Workshop)") +
             " — Go North into Castle!";
     } else {
-        s.objectiveText = "GOAL: Reach Upper Tower Lab (top-right on map) & throw the Switch [E]!";
+        s.objectiveText = "GOAL: Reach Upper Tower Lab (top-right on map) & throw Switch [E]!";
     }
 }
 
 void GameLogic::handleInteract(GameState& s) {
     RoomData& r = s.world.getRoomMut(s.currentRoom);
     const glm::vec3 pp = s.playerPos;
+    ItemType held = activeHeldItem(s);
 
-    // 1. Doors (unlock matching color or break cracked wall)
+    // 1. PRIORITY: If an enemy is nearby, TURN & BASH OVERHEAD right at their head!
+    if (!s.inSanctuary) {
+        int bestIdx = -1;
+        float bestDist = 2.65f;
+        for (size_t i = 0; i < s.enemies.size(); ++i) {
+            float d = glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(s.enemies[i].pos.x, s.enemies[i].pos.z));
+            if (d < bestDist) {
+                bestDist = d;
+                bestIdx = static_cast<int>(i);
+            }
+        }
+        if (bestIdx >= 0) {
+            glm::vec3 toE = s.enemies[bestIdx].pos - pp;
+            s.playerYaw = std::atan2(toE.x, toE.z);
+            s.bashTargetIdx = bestIdx;
+            startAnim(s, PlayerAnim::Bash, 0.40f, held);
+            return;
+        }
+    }
+
+    // 2. Doors (unlock matching color or break cracked wall)
     for (int d = 0; d < 4; ++d) {
         DoorInfo& di = r.doors[d];
         glm::vec3 dp = WorldData::doorPosition(static_cast<Direction>(d));
@@ -454,7 +542,7 @@ void GameLogic::handleInteract(GameState& s) {
                 updateObjective(s);
                 return;
             } else {
-                startAnim(s, PlayerAnim::Unlock, 0.30f, activeHeldItem(s));
+                startAnim(s, PlayerAnim::Unlock, 0.30f, held);
                 pushToast(s, std::string("Locked! Requires ") + itemName(needed));
                 return;
             }
@@ -467,62 +555,82 @@ void GameLogic::handleInteract(GameState& s) {
                     s.world.getRoomMut(di.targetRoom).doors[static_cast<int>(oppositeDir(static_cast<Direction>(d)))].state = DoorState::Open;
                 }
                 s.lightningFlash = 0.25f;
+                s.cameraShakeTimer = 0.16f;
+                s.cameraShakeAmp = 0.22f;
                 pushToast(s, "Cracked wall shattered!");
                 spawnBurst(s, dp + glm::vec3(0, 1.0f, 0), glm::vec4(0.55f, 0.52f, 0.48f, 0.85f), 28, 2, 2.8f);
                 return;
             } else {
-                startAnim(s, PlayerAnim::Swing, 0.36f, activeHeldItem(s));
+                startAnim(s, PlayerAnim::Swing, 0.36f, held);
                 pushToast(s, "This stone wall is cracked. Find the Iron Pickaxe!");
                 return;
             }
         }
     }
 
-    // 2. Dig marked graves
+    // 3. Progressive 3-hit digging on marked graves!
     for (auto& pr : r.props) {
-        if (pr.type == PropType::GraveMound && pr.isMarkedGrave && !pr.dug) {
-            if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(pr.pos.x, pr.pos.z)) < 1.9f) {
+        if (pr.type == PropType::GraveMound && !pr.dug) {
+            if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(pr.pos.x, pr.pos.z)) < 2.25f) {
+                glm::vec3 toG = pr.pos - pp;
+                s.playerYaw = std::atan2(toG.x, toG.z);
+
+                if (!pr.isMarkedGrave) {
+                    startAnim(s, PlayerAnim::Swing, 0.38f, held);
+                    pushToast(s, "Just solid stone here — look for the sparkling grave!", 2.2f);
+                    return;
+                }
                 if (s.hasSpade) {
-                    startAnim(s, PlayerAnim::Swing, 0.48f, ItemType::Spade);
-                    pr.dug = true;
-                    spawnBurst(s, pr.pos + glm::vec3(0, 0.15f, 0), glm::vec4(0.45f, 0.36f, 0.24f, 0.9f), 24, 2, 2.4f);
-                    if (pr.graveLoot != ItemType::None) {
-                        addItem(s, pr.graveLoot);
-                        if (isOrganItem(pr.graveLoot)) {
-                            pushToast(s, std::string("Unearthed Organ: ") + itemName(pr.graveLoot) +
-                                " (" + std::to_string(organCount(s)) + "/5)!");
+                    startAnim(s, PlayerAnim::Swing, 0.40f, ItemType::Spade);
+                    pr.digProgress = std::min(1.0f, pr.digProgress + 0.34f);
+                    s.cameraShakeTimer = 0.08f;
+                    s.cameraShakeAmp = 0.10f;
+                    spawnBurst(s, pr.pos + glm::vec3(0, 0.18f, 0), glm::vec4(0.45f, 0.34f, 0.22f, 0.92f), 20, 2, 2.2f);
+
+                    if (pr.digProgress >= 0.99f) {
+                        pr.dug = true;
+                        pr.digProgress = 1.0f;
+                        spawnBurst(s, pr.pos + glm::vec3(0, 0.25f, 0), glm::vec4(1.0f, 0.85f, 0.35f, 0.95f), 22, 3, 2.2f);
+                        if (pr.graveLoot != ItemType::None) {
+                            addItem(s, pr.graveLoot);
+                            if (isOrganItem(pr.graveLoot)) {
+                                pushToast(s, std::string("Unearthed Organ: ") + itemName(pr.graveLoot) +
+                                    " (" + std::to_string(organCount(s)) + "/5)!");
+                            } else {
+                                pushToast(s, std::string("Unearthed ") + itemName(pr.graveLoot) + "!");
+                            }
                         } else {
-                            pushToast(s, std::string("Unearthed ") + itemName(pr.graveLoot) + "!");
+                            pushToast(s, "Nothing buried here...");
                         }
+                        s.bpm = std::min(BPM_FATAL - 5.0f, s.bpm + 6.0f);
+                        updateObjective(s);
                     } else {
-                        pushToast(s, "Nothing buried here...");
+                        int step = static_cast<int>(std::round(pr.digProgress * 3.0f));
+                        pushToast(s, "Digging... (" + std::to_string(step) + "/3) Press [E] again!", 1.6f);
                     }
-                    s.bpm = std::min(BPM_FATAL - 5.0f, s.bpm + 6.0f);
-                    updateObjective(s);
                     return;
                 } else {
                     startAnim(s, PlayerAnim::Pickup, 0.35f, ItemType::None);
-                    pushToast(s, "Freshly turned soil. Grab the Gravedigger Spade!");
+                    pushToast(s, "Freshly turned soil! Grab the Gravedigger Spade first.");
                     return;
                 }
             }
         }
     }
 
-    // 3. Free / speak to prisoner
-    if (r.prisoner.present && !r.prisoner.freed) {
-        if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.prisoner.pos.x, r.prisoner.pos.z)) < 2.6f) {
-            startAnim(s, PlayerAnim::Unlock, 0.42f, activeHeldItem(s));
-            r.prisoner.freed = true;
-            s.prisonersFreed++;
-            addItem(s, r.prisoner.rewardItem);
-            pushToast(s, r.prisoner.message, 5.0f);
-            updateObjective(s);
-            return;
-        }
+    // 4. Prisoner
+    if (r.prisoner.present && !r.prisoner.freed &&
+        glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.prisoner.pos.x, r.prisoner.pos.z)) < 2.6f) {
+        startAnim(s, PlayerAnim::Unlock, 0.42f, held);
+        r.prisoner.freed = true;
+        s.prisonersFreed++;
+        addItem(s, r.prisoner.rewardItem);
+        pushToast(s, r.prisoner.message, 5.0f);
+        updateObjective(s);
+        return;
     }
 
-    // 4. Final Revival in Tower Lab
+    // 5. Final Revival in Tower Lab
     if ((r.hasSwitchConsole && glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.switchPos.x, r.switchPos.z)) < 2.4f) ||
         (r.hasFrankieSlab && glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.slabPos.x, r.slabPos.z)) < 2.6f)) {
         startAnim(s, PlayerAnim::Unlock, 0.45f, ItemType::Fuse);
@@ -539,8 +647,7 @@ void GameLogic::handleInteract(GameState& s) {
         }
     }
 
-    // 5. Drink Elixir
-    ItemType held = activeHeldItem(s);
+    // 6. Drink Elixir
     if (held == ItemType::Elixir) {
         startAnim(s, PlayerAnim::Drink, 0.50f, ItemType::Elixir);
         consumeItem(s, ItemType::Elixir);
@@ -550,7 +657,7 @@ void GameLogic::handleInteract(GameState& s) {
         return;
     }
 
-    // 6. ALWAYS swing / perform action with held item so pressing E feels responsive!
+    // 7. Always swing / use held item even on empty air!
     if (itemToKeyColor(held) != KeyColor::None) {
         startAnim(s, PlayerAnim::Unlock, 0.36f, held);
     } else {
@@ -561,8 +668,12 @@ void GameLogic::handleInteract(GameState& s) {
 void GameLogic::updateEnemies(GameState& s, float dt) {
     const RoomData& r = s.world.getRoom(s.currentRoom);
     const bool calmSafe = s.inSanctuary;
+    bool enemyNear = false;
 
     for (auto& e : s.enemies) {
+        if (e.hitReactTimer > 0.0f) {
+            e.hitReactTimer = std::max(0.0f, e.hitReactTimer - dt);
+        }
         if (e.stunTimer > 0.0f) {
             e.stunTimer = std::max(0.0f, e.stunTimer - dt);
             continue;
@@ -573,6 +684,8 @@ void GameLogic::updateEnemies(GameState& s, float dt) {
         glm::vec3 toPlayer = s.playerPos - e.pos;
         toPlayer.y = 0.0f;
         float dist = glm::length(toPlayer);
+
+        if (!calmSafe && dist < 3.6f) enemyNear = true;
 
         if (!calmSafe && dist < 4.2f) {
             float stress = (1.0f - dist / 4.2f) * (e.type == EnemyType::Ghoul ? 11.0f : 7.5f);
@@ -627,9 +740,12 @@ void GameLogic::updateEnemies(GameState& s, float dt) {
             glm::vec3 push = (dist > 0.01f) ? (toPlayer / dist) : glm::vec3(0, 0, 1);
             s.playerPos += push * 0.95f;
             resolveCollisions(s, s.playerPos, 0.36f);
-            pushToast(s, e.type == EnemyType::Ghost ? "Spectral chill! Swing [E] to repel!" : "Frightened! Swing [E] to knock back!");
+            s.cameraShakeTimer = 0.16f;
+            s.cameraShakeAmp = 0.24f;
+            pushToast(s, e.type == EnemyType::Ghost ? "Spectral chill! Press [E] to bash!" : "Frightened! Press [E] to bash!");
         }
     }
+    s.combatReady = enemyNear;
 }
 
 void GameLogic::updateHeartbeat(GameState& s, float dt) {
@@ -714,9 +830,7 @@ void GameLogic::updateStormAndVFX(GameState& s, float dt) {
 
     std::vector<glm::vec3> coilTops;
     for (const auto& pr : r.props) {
-        if (pr.type == PropType::TeslaCoil) {
-            coilTops.push_back(pr.pos + glm::vec3(0.0f, 2.88f * pr.scale.y, 0.0f));
-        }
+        if (pr.type == PropType::TeslaCoil) coilTops.push_back(pr.pos + glm::vec3(0.0f, 2.88f * pr.scale.y, 0.0f));
     }
     for (size_t i = 0; i < coilTops.size(); ++i) {
         if (i + 1 < coilTops.size() && (randFloat(s) > 0.35f || s.phase == GamePhase::Victory)) {
@@ -769,14 +883,14 @@ void GameLogic::updateStormAndVFX(GameState& s, float dt) {
     }
 
     for (const auto& pr : r.props) {
-        // Golden sparkle hints over undug marked graves!
-        if (pr.type == PropType::GraveMound && pr.isMarkedGrave && !pr.dug && randFloat(s) < dt * 7.5f) {
+        // Richer golden sparkles over marked diggable graves!
+        if (pr.type == PropType::GraveMound && pr.isMarkedGrave && !pr.dug && randFloat(s) < dt * 11.0f) {
             Particle sp{};
-            sp.pos = pr.pos + glm::vec3((randFloat(s) - 0.5f) * 0.7f, 0.15f, (randFloat(s) - 0.5f) * 1.1f);
-            sp.vel = glm::vec3(0.0f, 0.55f + randFloat(s) * 0.45f, 0.0f);
-            sp.color = glm::vec4(1.0f, 0.85f, 0.35f, 0.9f);
-            sp.size = 0.052f;
-            sp.maxLife = 1.1f;
+            sp.pos = pr.pos + glm::vec3((randFloat(s) - 0.5f) * 0.85f, 0.14f, (randFloat(s) - 0.5f) * 1.3f);
+            sp.vel = glm::vec3(0.0f, 0.62f + randFloat(s) * 0.52f, 0.0f);
+            sp.color = glm::vec4(1.0f, 0.86f, 0.32f, 0.95f);
+            sp.size = 0.058f;
+            sp.maxLife = 1.05f;
             sp.kind = 1;
             spawn(sp);
         }
@@ -850,25 +964,24 @@ void GameLogic::updateStormAndVFX(GameState& s, float dt) {
 }
 
 void GameLogic::update(GameState& s, const InputState& in, float dt) {
-    // Allow larger dt clamp (0.10s) so low-FPS GPUs don't feel slow-motion!
     dt = std::min(dt, 0.10f);
     s.totalTime += dt;
 
     if (s.roomBannerTimer > 0.0f) s.roomBannerTimer = std::max(0.0f, s.roomBannerTimer - dt);
     if (s.toastTimer > 0.0f) s.toastTimer = std::max(0.0f, s.toastTimer - dt);
     if (s.invulnTimer > 0.0f) s.invulnTimer = std::max(0.0f, s.invulnTimer - dt);
+    if (s.cameraShakeTimer > 0.0f) s.cameraShakeTimer = std::max(0.0f, s.cameraShakeTimer - dt);
+    if (s.bonkTimer > 0.0f) s.bonkTimer = std::max(0.0f, s.bonkTimer - dt);
 
-    // Smooth doorway fade + slide transition
     if (s.transitionState == 1) {
         s.roomTransitionFade = std::min(1.0f, s.roomTransitionFade + dt * 7.5f);
         if (s.roomTransitionFade >= 1.0f) {
             enterRoom(s, s.pendingRoomId, s.pendingSpawnPos);
-            // Offset slide opposite entry wall so new room glides naturally into view!
             glm::vec2 off(0.0f);
-            if (s.pendingEntryDir == Direction::South) off = glm::vec2(-2.2f, -2.2f);      // moved North
-            else if (s.pendingEntryDir == Direction::North) off = glm::vec2(2.2f, 2.2f);  // moved South
-            else if (s.pendingEntryDir == Direction::West) off = glm::vec2(2.2f, -2.2f);  // moved East
-            else off = glm::vec2(-2.2f, 2.2f);                                            // moved West
+            if (s.pendingEntryDir == Direction::South) off = glm::vec2(-2.2f, -2.2f);
+            else if (s.pendingEntryDir == Direction::North) off = glm::vec2(2.2f, 2.2f);
+            else if (s.pendingEntryDir == Direction::West) off = glm::vec2(2.2f, -2.2f);
+            else off = glm::vec2(-2.2f, 2.2f);
             s.roomSlideOffset = off;
             s.transitionState = 2;
         }
@@ -888,7 +1001,7 @@ void GameLogic::update(GameState& s, const InputState& in, float dt) {
         updateStormAndVFX(s, dt);
         if (in.startPressed || in.interactPressed) {
             s.phase = GamePhase::Playing;
-            pushToast(s, "Walk onto items to pick them up. Press E to swing/use!");
+            pushToast(s, "Walk onto items to pick up. Press E to dig (3x) or bash enemies!");
         }
         return;
     }

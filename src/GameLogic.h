@@ -27,7 +27,7 @@ struct Particle {
     float size = 0.08f;
     float life = 0.0f;
     float maxLife = 1.0f;
-    uint32_t kind = 0; // 0=rain, 1=ember, 2=dust, 3=ectoplasm, 4=spark, 5=splash, 6=smoke
+    uint32_t kind = 0;
 };
 
 struct GameState {
@@ -39,23 +39,32 @@ struct GameState {
     std::array<bool, ROOM_COUNT> visited{};
     float roomBannerTimer = 0.0f;
     float roomTransitionFade = 0.0f;
-    int transitionState = 0; // 0=idle, 1=fading out, 2=fading in
+    int transitionState = 0;
     int pendingRoomId = -1;
     glm::vec3 pendingSpawnPos{0.0f};
     Direction pendingEntryDir = Direction::South;
     glm::vec2 roomSlideOffset{0.0f};
 
-    // Player (Bride of Frankenstein) & Action Animations
+    // Player & Combat/Digging Animations
     glm::vec3 playerPos{0.0f, 0.0f, 1.8f};
     float playerYaw = 0.0f;
     float playerWalkPhase = 0.0f;
     bool playerMoving = false;
+    bool combatReady = false; // Tool automatically raises into attack stance when enemy is near!
     float invulnTimer = 0.0f;
     PlayerAnim playerAnim = PlayerAnim::Idle;
     float playerAnimTimer = 0.0f;
     float playerAnimDuration = 0.35f;
     ItemType animItem = ItemType::None;
     bool swingImpactDone = false;
+    int bashTargetIdx = -1;
+
+    // Feedback juice (screen shake + floating hit text!)
+    float cameraShakeTimer = 0.0f;
+    float cameraShakeAmp = 0.0f;
+    glm::vec3 bonkWorldPos{0.0f};
+    float bonkTimer = 0.0f;
+    std::string bonkText;
 
     // Heartbeat / Cardiac Arrest
     float bpm = BPM_BASE;
