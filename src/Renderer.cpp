@@ -1084,8 +1084,8 @@ void FrankensteinApp::updateFrameUBO(uint32_t frameIdx) {
 
     if (quality == fk::QualityLevel::Ultra && psRad > 0.1f) {
         glm::mat4 pProj = glm::perspectiveRH(glm::half_pi<float>(), 1.0f, 0.12f, psRad);
-        const std::array<glm::vec3, 6> dirs = { {1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1} };
-        const std::array<glm::vec3, 6> ups  = { {0,-1,0},{0,-1,0},{0,0,1},{0,0,-1},{0,-1,0},{0,-1,0} };
+const std::array<glm::vec3, 6> dirs = { glm::vec3(1,0,0), glm::vec3(-1,0,0), glm::vec3(0,1,0), glm::vec3(0,-1,0), glm::vec3(0,0,1), glm::vec3(0,0,-1) };
+const std::array<glm::vec3, 6> ups  = { glm::vec3(0,-1,0), glm::vec3(0,-1,0), glm::vec3(0,0,1), glm::vec3(0,0,-1), glm::vec3(0,-1,0), glm::vec3(0,-1,0) };
         for (uint32_t f = 0; f < 6; ++f) {
             fk::PointFaceUBO pfu{ pProj * glm::lookAt(psPos, psPos + dirs[f], ups[f]), glm::vec4(psPos, psRad) };
             memcpy(pointFaceUBOs[frameIdx][f].mapped, &pfu, sizeof(fk::PointFaceUBO));
