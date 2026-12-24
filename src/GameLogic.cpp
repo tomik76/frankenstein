@@ -27,6 +27,15 @@ bool GameLogic::hasItem(const GameState& s, ItemType item) const {
     return std::find(s.inventory.begin(), s.inventory.end(), item) != s.inventory.end();
 }
 
+ItemType GameLogic::activeHeldItem(const GameState& s) const {
+    if (!s.inventory.empty() && s.selectedSlot >= 0 && s.selectedSlot < static_cast<int>(s.inventory.size())) {
+        return s.inventory[s.selectedSlot];
+    }
+    if (s.hasSpade) return ItemType::Spade;
+    if (s.hasPickaxe) return ItemType::Pickaxe;
+    return ItemType::None;
+}
+
 void GameLogic::addItem(GameState& s, ItemType item) {
     if (item == ItemType::None) return;
     if (isOrganItem(item)) {
@@ -39,7 +48,12 @@ void GameLogic::addItem(GameState& s, ItemType item) {
     if (item == ItemType::Fuse)    s.hasFuse = true;
 
     s.inventory.push_back(item);
-    if (s.inventory.size() == 1) s.selectedSlot = 0;
+    // Auto-select newly collected usable tools/keys so player immediately sees it in hand!
+    if (item != ItemType::Lamp) {
+        s.selectedSlot = static_cast<int>(s.inventory.size()) - 1;
+    } else if (s.inventory.size() == 1) {
+        s.selectedSlot = 0;
+    }
 }
 
 bool GameLogic::consumeItem(GameState& s, ItemType item) {
@@ -52,9 +66,32 @@ bool GameLogic::consumeItem(GameState& s, ItemType item) {
     return true;
 }
 
+void GameLogic::startAnim(GameState& s, PlayerAnim anim, float duration, ItemType item) {
+    s.playerAnim = anim;
+    s.playerAnimTimer = duration;
+    s.playerAnimDuration = std::max(0.05f, duration);
+    s.animItem = item;
+    s.swingImpactDone = false;
+}
+
 void GameLogic::pushToast(GameState& s, const std::string& msg, float dur) {
     s.toastText = msg;
     s.toastTimer = dur;
+}
+
+void GameLogic::spawnBurst(GameState& s, glm::vec3 center, glm::vec4 color, int count, uint32_t kind, float speed) {
+    for (int i = 0; i < count; ++i) {
+        if (s.particles.size() >= MAX_PARTICLES) break;
+        Particle p{};
+        p.pos = center + glm::vec3((randFloat(s) - 0.5f) * 0.45f, randFloat(s) * 0.35f, (randFloat(s) - 0.5f) * 0.45f);
+        p.vel = glm::vec3((randFloat(s) - 0.5f) * speed * 1.4f, speed * (0.45f + randFloat(s) * 0.85f), (randFloat(s) - 0.5f) * speed * 1.4f);
+        p.color = color;
+        p.size = (kind == 1 || kind == 3 || kind == 4) ? 0.065f : 0.11f;
+        p.life = 0.0f;
+        p.maxLife = 0.45f + randFloat(s) * 0.38f;
+        p.kind = kind;
+        s.particles.push_back(p);
+    }
 }
 
 void GameLogic::init(GameState& s) {
@@ -85,6 +122,13 @@ void GameLogic::init(GameState& s) {
     s.toastTimer = 0.0f;
     s.toastText.clear();
     s.actionPrompt.clear();
+    s.playerAnim = PlayerAnim::Idle;
+    s.playerAnimTimer = 0.0f;
+    s.swingImpactDone = false;
+    s.transitionState = 0;
+    s.roomTransitionFade = 0.0f;
+    s.pendingRoomId = -1;
+    s.roomSlideOffset = glm::vec2(0.0f);
     s.particles.clear();
     s.particles.reserve(MAX_PARTICLES);
     s.particleGPUVerts.reserve(MAX_PARTICLES);
@@ -92,12 +136,22 @@ void GameLogic::init(GameState& s) {
 
     enterRoom(s, WorldData::roomId(1, 5), glm::vec3(-0.6f, 0.0f, 1.8f));
     s.playerYaw = 3.14f;
+    updateObjective(s);
 }
 
 void GameLogic::restart(GameState& s) {
     init(s);
     s.phase = GamePhase::Playing;
-    pushToast(s, "Gather 5 organs & the Tesla Fuse. Seek Sanctuaries to calm your heart.");
+    pushToast(s, "Walk onto items to pick them up. Press E to swing/use!");
+}
+
+void GameLogic::beginRoomTransition(GameState& s, int targetRoom, Direction entryFromDoor) {
+    if (s.transitionState != 0 || targetRoom < 0) return;
+    s.pendingRoomId = targetRoom;
+    s.pendingEntryDir = entryFromDoor;
+    s.pendingSpawnPos = WorldData::spawnPosForEntry(entryFromDoor);
+    s.transitionState = 1; // Fade out quickly to black
+    s.playerMoving = false;
 }
 
 void GameLogic::enterRoom(GameState& s, int roomId, glm::vec3 spawnPos) {
@@ -105,7 +159,6 @@ void GameLogic::enterRoom(GameState& s, int roomId, glm::vec3 spawnPos) {
     s.visited[roomId] = true;
     s.playerPos = spawnPos;
     s.roomBannerTimer = 2.8f;
-    s.roomTransitionFade = 0.55f;
     s.enemies.clear();
 
     const RoomData& r = s.world.getRoom(roomId);
@@ -121,9 +174,9 @@ void GameLogic::enterRoom(GameState& s, int roomId, glm::vec3 spawnPos) {
         s.enemies.push_back(e);
     }
 
-    // Clear rain/dust burst gently on indoor/outdoor switch
     s.particles.clear();
-    for (int i = 0; i < (r.outdoor ? 260 : 90); ++i) {
+    int ambientCount = r.outdoor ? 180 : 65;
+    for (int i = 0; i < ambientCount; ++i) {
         Particle p{};
         p.pos = glm::vec3(
             ROOM_MIN_X + randFloat(s) * ROOM_W,
@@ -132,19 +185,20 @@ void GameLogic::enterRoom(GameState& s, int roomId, glm::vec3 spawnPos) {
         );
         if (r.outdoor) {
             p.vel = glm::vec3(-0.6f, -11.5f - randFloat(s) * 2.5f, 0.4f);
-            p.color = glm::vec4(0.62f, 0.72f, 0.96f, 0.42f);
-            p.size = 0.14f;
+            p.color = glm::vec4(0.62f, 0.72f, 0.96f, 0.36f);
+            p.size = 0.13f;
             p.kind = 0;
         } else {
             p.vel = glm::vec3((randFloat(s) - 0.5f) * 0.25f, 0.12f + randFloat(s) * 0.15f, (randFloat(s) - 0.5f) * 0.25f);
-            p.color = glm::vec4(0.75f, 0.72f, 0.65f, 0.24f);
-            p.size = 0.045f;
+            p.color = glm::vec4(0.75f, 0.72f, 0.65f, 0.22f);
+            p.size = 0.042f;
             p.kind = 2;
         }
         p.maxLife = 1.0f + randFloat(s) * 2.5f;
         p.life = randFloat(s) * p.maxLife;
         s.particles.push_back(p);
     }
+    updateObjective(s);
 }
 
 void GameLogic::resolveCollisions(GameState& s, glm::vec3& pos, float radius) {
@@ -175,7 +229,6 @@ void GameLogic::resolveCollisions(GameState& s, glm::vec3& pos, float radius) {
             pos.z = maxZ;
     }
 
-    // Solid props
     for (const auto& p : r.props) {
         if (!p.collides || p.radius <= 0.0f) continue;
         glm::vec2 d(pos.x - p.pos.x, pos.z - p.pos.z);
@@ -191,9 +244,6 @@ void GameLogic::resolveCollisions(GameState& s, glm::vec3& pos, float radius) {
 }
 
 void GameLogic::updateMovement(GameState& s, const InputState& in, float dt) {
-    // Isometric camera looks from (+16, +14.5, +16) -> (0,0,0)
-    // Screen Up    = normalize(-1, 0, -1)
-    // Screen Right = normalize(+1, 0, -1)
     const glm::vec3 scrUp    = glm::normalize(glm::vec3(-1.0f, 0.0f, -1.0f));
     const glm::vec3 scrRight = glm::normalize(glm::vec3( 1.0f, 0.0f, -1.0f));
 
@@ -203,12 +253,16 @@ void GameLogic::updateMovement(GameState& s, const InputState& in, float dt) {
     if (in.right) move += scrRight;
     if (in.left)  move -= scrRight;
 
-    const float speed = 4.6f;
+    // Slow down briefly during crouch/pickup so it feels weighty
+    float speedMul = (s.playerAnim == PlayerAnim::Pickup) ? 0.35f
+                   : (s.playerAnim == PlayerAnim::Swing ? 0.65f : 1.0f);
+    const float speed = 5.4f * speedMul;
+
     if (glm::length(move) > 0.01f) {
         move = glm::normalize(move);
         s.playerPos += move * speed * dt;
         s.playerYaw = std::atan2(move.x, move.z);
-        s.playerWalkPhase += dt * 11.5f;
+        s.playerWalkPhase += dt * 12.5f;
         s.playerMoving = true;
     } else {
         s.playerMoving = false;
@@ -216,20 +270,89 @@ void GameLogic::updateMovement(GameState& s, const InputState& in, float dt) {
 
     resolveCollisions(s, s.playerPos, 0.36f);
 
-    // Check doorway transitions
+    // Check doorway transitions (trigger smooth fade + directional slide!)
     const RoomData& r = s.world.getRoom(s.currentRoom);
     auto tryExit = [&](Direction d) {
         const DoorInfo& di = r.doors[static_cast<int>(d)];
         if (di.state == DoorState::Open && di.targetRoom >= 0) {
             s.stepCount++;
-            enterRoom(s, di.targetRoom, WorldData::spawnPosForEntry(oppositeDir(d)));
+            beginRoomTransition(s, di.targetRoom, oppositeDir(d));
         }
     };
 
-    if (s.playerPos.z < ROOM_MIN_Z - 0.15f && std::abs(s.playerPos.x) < DOOR_HALF_W) tryExit(Direction::North);
-    else if (s.playerPos.z > ROOM_MAX_Z + 0.15f && std::abs(s.playerPos.x) < DOOR_HALF_W) tryExit(Direction::South);
-    else if (s.playerPos.x > ROOM_MAX_X + 0.15f && std::abs(s.playerPos.z) < DOOR_HALF_W) tryExit(Direction::East);
-    else if (s.playerPos.x < ROOM_MIN_X - 0.15f && std::abs(s.playerPos.z) < DOOR_HALF_W) tryExit(Direction::West);
+    if (s.playerPos.z < ROOM_MIN_Z - 0.12f && std::abs(s.playerPos.x) < DOOR_HALF_W) tryExit(Direction::North);
+    else if (s.playerPos.z > ROOM_MAX_Z + 0.12f && std::abs(s.playerPos.x) < DOOR_HALF_W) tryExit(Direction::South);
+    else if (s.playerPos.x > ROOM_MAX_X + 0.12f && std::abs(s.playerPos.z) < DOOR_HALF_W) tryExit(Direction::East);
+    else if (s.playerPos.x < ROOM_MIN_X - 0.12f && std::abs(s.playerPos.z) < DOOR_HALF_W) tryExit(Direction::West);
+}
+
+void GameLogic::updateAutoPickup(GameState& s) {
+    RoomData& r = s.world.getRoomMut(s.currentRoom);
+    const glm::vec3 pp = s.playerPos;
+
+    for (auto& pk : r.pickups) {
+        if (pk.collected) continue;
+        float dist = glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(pk.pos.x, pk.pos.z));
+        if (dist < 1.15f) {
+            pk.collected = true;
+            addItem(s, pk.item);
+            startAnim(s, PlayerAnim::Pickup, 0.44f, pk.item);
+            spawnBurst(s, pk.pos + glm::vec3(0, 0.3f, 0),
+                isOrganItem(pk.item) ? glm::vec4(0.42f, 1.0f, 0.72f, 0.95f) : glm::vec4(1.0f, 0.86f, 0.42f, 0.95f),
+                18, 3, 1.8f);
+            if (isOrganItem(pk.item)) {
+                pushToast(s, std::string("Collected Organ: ") + itemName(pk.item) +
+                    " (" + std::to_string(organCount(s)) + "/5)!");
+                s.bpm = std::max(BPM_BASE, s.bpm - 12.0f);
+            } else {
+                pushToast(s, std::string("Picked up ") + itemName(pk.item));
+            }
+            updateObjective(s);
+            return;
+        }
+    }
+}
+
+void GameLogic::updateActionAnim(GameState& s, float dt) {
+    if (s.playerAnimTimer > 0.0f) {
+        s.playerAnimTimer = std::max(0.0f, s.playerAnimTimer - dt);
+        float progress = 1.0f - (s.playerAnimTimer / std::max(s.playerAnimDuration, 0.05f));
+
+        // Mid-swing impact: dirt puff + knockback/stun nearby enemies!
+        if (s.playerAnim == PlayerAnim::Swing && !s.swingImpactDone && progress >= 0.45f) {
+            s.swingImpactDone = true;
+            glm::vec3 fwd(std::sin(s.playerYaw), 0.0f, std::cos(s.playerYaw));
+            glm::vec3 strikePos = s.playerPos + fwd * 0.95f;
+
+            if (s.animItem == ItemType::Spade || s.animItem == ItemType::Pickaxe) {
+                spawnBurst(s, strikePos + glm::vec3(0, 0.1f, 0),
+                    glm::vec4(0.62f, 0.54f, 0.42f, 0.78f), 10, 2, 1.6f);
+
+                for (auto& e : s.enemies) {
+                    glm::vec3 d = e.pos - s.playerPos;
+                    d.y = 0.0f;
+                    float dist = glm::length(d);
+                    if (dist < 2.15f && e.stunTimer <= 0.0f) {
+                        glm::vec3 push = (dist > 0.01f) ? (d / dist) : fwd;
+                        e.pos += push * 1.45f;
+                        e.stunTimer = 1.05f;
+                        if (e.type != EnemyType::Ghost) resolveCollisions(s, e.pos, 0.38f);
+                        spawnBurst(s, e.pos + glm::vec3(0, 0.9f, 0),
+                            e.type == EnemyType::Ghost ? glm::vec4(0.35f, 1.0f, 0.82f, 0.95f) : glm::vec4(1.0f, 0.78f, 0.35f, 0.95f),
+                            14, 4, 2.5f);
+                        s.bpm = std::max(BPM_BASE, s.bpm - 5.0f);
+                        pushToast(s, e.type == EnemyType::Ghost ? "Dispersed ghost briefly!" : "Knocked back!", 1.4f);
+                    }
+                }
+            }
+        }
+
+        if (s.playerAnimTimer <= 0.0f) {
+            s.playerAnim = s.playerMoving ? PlayerAnim::Walk : PlayerAnim::Idle;
+        }
+    } else {
+        s.playerAnim = s.playerMoving ? PlayerAnim::Walk : PlayerAnim::Idle;
+    }
 }
 
 void GameLogic::updatePrompt(GameState& s) {
@@ -237,71 +360,73 @@ void GameLogic::updatePrompt(GameState& s) {
     const RoomData& r = s.world.getRoom(s.currentRoom);
     const glm::vec3 pp = s.playerPos;
 
-    // 1. Pickups
-    for (const auto& pk : r.pickups) {
-        if (!pk.collected && glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(pk.pos.x, pk.pos.z)) < 1.5f) {
-            s.actionPrompt = std::string("[E] Pick up ") + itemName(pk.item);
-            return;
-        }
-    }
-
-    // 2. Doors (locked / cracked)
     for (int d = 0; d < 4; ++d) {
         const DoorInfo& di = r.doors[d];
         if (di.state == DoorState::Locked || di.state == DoorState::Cracked) {
             glm::vec3 dp = WorldData::doorPosition(static_cast<Direction>(d));
-            if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(dp.x, dp.z)) < 2.25f) {
+            if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(dp.x, dp.z)) < 2.35f) {
                 if (di.state == DoorState::Locked) {
                     ItemType needed = keyColorToItem(di.lockColor);
                     if (hasItem(s, needed))
                         s.actionPrompt = std::string("[E] Unlock with ") + itemName(needed);
                     else
-                        s.actionPrompt = std::string("Locked — needs ") + itemName(needed);
+                        s.actionPrompt = std::string("Locked — find ") + itemName(needed);
                 } else {
-                    if (s.hasPickaxe)
-                        s.actionPrompt = "[E] Break cracked wall (Pickaxe)";
-                    else
-                        s.actionPrompt = "Cracked wall — needs Iron Pickaxe";
+                    if (s.hasPickaxe) s.actionPrompt = "[E] Smash cracked wall (Pickaxe)";
+                    else s.actionPrompt = "Cracked wall — find Iron Pickaxe";
                 }
                 return;
             }
         }
     }
 
-    // 3. Marked graves
     for (const auto& pr : r.props) {
         if (pr.type == PropType::GraveMound && pr.isMarkedGrave && !pr.dug) {
-            if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(pr.pos.x, pr.pos.z)) < 1.7f) {
-                if (s.hasSpade) s.actionPrompt = "[E] Dig grave (Spade)";
-                else s.actionPrompt = "Disturbed grave — needs Spade";
+            if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(pr.pos.x, pr.pos.z)) < 1.8f) {
+                if (s.hasSpade) s.actionPrompt = "[E] Dig marked grave (Spade)";
+                else s.actionPrompt = "Fresh grave — get Gravedigger Spade";
                 return;
             }
         }
     }
 
-    // 4. Prisoner
     if (r.prisoner.present && !r.prisoner.freed) {
-        if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.prisoner.pos.x, r.prisoner.pos.z)) < 2.4f) {
+        if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.prisoner.pos.x, r.prisoner.pos.z)) < 2.5f) {
             s.actionPrompt = "[E] Speak to Prisoner";
             return;
         }
     }
 
-    // 5. Tower Switch / Frankie Slab
-    if ((r.hasSwitchConsole && glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.switchPos.x, r.switchPos.z)) < 2.2f) ||
-        (r.hasFrankieSlab && glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.slabPos.x, r.slabPos.z)) < 2.5f)) {
+    if ((r.hasSwitchConsole && glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.switchPos.x, r.switchPos.z)) < 2.3f) ||
+        (r.hasFrankieSlab && glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.slabPos.x, r.slabPos.z)) < 2.6f)) {
         int oc = organCount(s);
-        if (oc == 5 && s.hasFuse) {
-            s.actionPrompt = "[E] THROW SWITCH — AWAKEN HIM!";
-        } else {
-            s.actionPrompt = "Need " + std::to_string(5 - oc) + " more organ(s)" + (s.hasFuse ? "" : " & Tesla Fuse");
-        }
+        if (oc == 5 && s.hasFuse) s.actionPrompt = "[E] THROW SWITCH — AWAKEN HIM!";
+        else s.actionPrompt = "Need " + std::to_string(5 - oc) + " more organ(s)" + (s.hasFuse ? "" : " & Tesla Fuse");
         return;
     }
 
-    // 6. Selected Elixir hint
-    if (!s.inventory.empty() && s.inventory[s.selectedSlot] == ItemType::Elixir && s.bpm > BPM_BASE + 15.0f) {
+    ItemType held = activeHeldItem(s);
+    if (held == ItemType::Elixir && s.bpm > BPM_BASE + 15.0f) {
         s.actionPrompt = "[E] Drink Calming Elixir (-75 BPM)";
+    }
+}
+
+void GameLogic::updateObjective(GameState& s) {
+    int oc = organCount(s);
+    if (!s.hasSpade) {
+        s.objectiveText = "GOAL: Grab the Spade here in the South Gatehouse Path";
+    } else if (!hasItem(s, ItemType::KeyIron) && s.world.getRoom(WorldData::roomId(2, 4)).doors[static_cast<int>(Direction::North)].state == DoorState::Locked) {
+        s.objectiveText = "GOAL: Go East to Tomb Row & dig the glowing grave [E] for the Iron Key";
+    } else if (!s.hasLamp) {
+        s.objectiveText = "GOAL: Grab the Storm Lamp in Misty Courtyard (needed for dark Crypts)";
+    } else if (!s.hasPickaxe) {
+        s.objectiveText = "GOAL: Find the Pickaxe in Old Sexton's Shed (East graveyard)";
+    } else if (oc < 5 || !s.hasFuse) {
+        s.objectiveText = "GOAL: Organs " + std::to_string(oc) + "/5" +
+            (s.hasFuse ? " (Fuse OK)" : " + Find Tesla Fuse (Dynamo Workshop)") +
+            " — Go North into Castle!";
+    } else {
+        s.objectiveText = "GOAL: Reach Upper Tower Lab (top-right on map) & throw the Switch [E]!";
     }
 }
 
@@ -309,77 +434,58 @@ void GameLogic::handleInteract(GameState& s) {
     RoomData& r = s.world.getRoomMut(s.currentRoom);
     const glm::vec3 pp = s.playerPos;
 
-    // 1. Pick up nearby item
-    for (auto& pk : r.pickups) {
-        if (!pk.collected && glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(pk.pos.x, pk.pos.z)) < 1.55f) {
-            pk.collected = true;
-            addItem(s, pk.item);
-            if (isOrganItem(pk.item)) {
-                pushToast(s, std::string("Acquired Organ: ") + itemName(pk.item) +
-                    " (" + std::to_string(organCount(s)) + "/5)");
-                s.bpm = std::max(BPM_BASE, s.bpm - 10.0f);
-            } else {
-                pushToast(s, std::string("Found ") + itemName(pk.item));
-            }
-            return;
-        }
-    }
-
-    // 2. Doors (unlock matching color or break cracked wall)
+    // 1. Doors (unlock matching color or break cracked wall)
     for (int d = 0; d < 4; ++d) {
         DoorInfo& di = r.doors[d];
         glm::vec3 dp = WorldData::doorPosition(static_cast<Direction>(d));
-        if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(dp.x, dp.z)) >= 2.35f) continue;
+        if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(dp.x, dp.z)) >= 2.4f) continue;
 
         if (di.state == DoorState::Locked) {
             ItemType needed = keyColorToItem(di.lockColor);
             if (hasItem(s, needed)) {
+                startAnim(s, PlayerAnim::Unlock, 0.45f, needed);
                 consumeItem(s, needed);
                 di.state = DoorState::Open;
                 if (di.targetRoom >= 0) {
                     s.world.getRoomMut(di.targetRoom).doors[static_cast<int>(oppositeDir(static_cast<Direction>(d)))].state = DoorState::Open;
                 }
+                spawnBurst(s, dp + glm::vec3(0, 1.2f, 0), glm::vec4(keyColorRGB(di.lockColor), 1.0f), 18, 4, 2.2f);
                 pushToast(s, std::string("Unlocked door with ") + itemName(needed) + "!");
+                updateObjective(s);
                 return;
             } else {
+                startAnim(s, PlayerAnim::Unlock, 0.30f, activeHeldItem(s));
                 pushToast(s, std::string("Locked! Requires ") + itemName(needed));
                 return;
             }
         }
         if (di.state == DoorState::Cracked) {
             if (s.hasPickaxe) {
+                startAnim(s, PlayerAnim::Swing, 0.46f, ItemType::Pickaxe);
                 di.state = DoorState::Open;
                 if (di.targetRoom >= 0) {
                     s.world.getRoomMut(di.targetRoom).doors[static_cast<int>(oppositeDir(static_cast<Direction>(d)))].state = DoorState::Open;
                 }
                 s.lightningFlash = 0.25f;
                 pushToast(s, "Cracked wall shattered!");
-                // Dust/rubble burst
-                for (int i = 0; i < 28; ++i) {
-                    Particle p{};
-                    p.pos = dp + glm::vec3((randFloat(s) - 0.5f) * 1.4f, 0.5f + randFloat(s) * 1.8f, (randFloat(s) - 0.5f) * 1.4f);
-                    p.vel = glm::vec3((randFloat(s) - 0.5f) * 3.0f, 1.5f + randFloat(s) * 2.5f, (randFloat(s) - 0.5f) * 3.0f);
-                    p.color = glm::vec4(0.55f, 0.52f, 0.48f, 0.85f);
-                    p.size = 0.14f;
-                    p.life = 0.0f;
-                    p.maxLife = 0.9f + randFloat(s) * 0.5f;
-                    p.kind = 2;
-                    s.particles.push_back(p);
-                }
+                spawnBurst(s, dp + glm::vec3(0, 1.0f, 0), glm::vec4(0.55f, 0.52f, 0.48f, 0.85f), 28, 2, 2.8f);
                 return;
             } else {
+                startAnim(s, PlayerAnim::Swing, 0.36f, activeHeldItem(s));
                 pushToast(s, "This stone wall is cracked. Find the Iron Pickaxe!");
                 return;
             }
         }
     }
 
-    // 3. Dig marked graves
+    // 2. Dig marked graves
     for (auto& pr : r.props) {
         if (pr.type == PropType::GraveMound && pr.isMarkedGrave && !pr.dug) {
-            if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(pr.pos.x, pr.pos.z)) < 1.8f) {
+            if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(pr.pos.x, pr.pos.z)) < 1.9f) {
                 if (s.hasSpade) {
+                    startAnim(s, PlayerAnim::Swing, 0.48f, ItemType::Spade);
                     pr.dug = true;
+                    spawnBurst(s, pr.pos + glm::vec3(0, 0.15f, 0), glm::vec4(0.45f, 0.36f, 0.24f, 0.9f), 24, 2, 2.4f);
                     if (pr.graveLoot != ItemType::None) {
                         addItem(s, pr.graveLoot);
                         if (isOrganItem(pr.graveLoot)) {
@@ -392,29 +498,34 @@ void GameLogic::handleInteract(GameState& s) {
                         pushToast(s, "Nothing buried here...");
                     }
                     s.bpm = std::min(BPM_FATAL - 5.0f, s.bpm + 6.0f);
+                    updateObjective(s);
                     return;
                 } else {
-                    pushToast(s, "Freshly turned soil. Find the Gravedigger Spade!");
+                    startAnim(s, PlayerAnim::Pickup, 0.35f, ItemType::None);
+                    pushToast(s, "Freshly turned soil. Grab the Gravedigger Spade!");
                     return;
                 }
             }
         }
     }
 
-    // 4. Free / speak to prisoner
+    // 3. Free / speak to prisoner
     if (r.prisoner.present && !r.prisoner.freed) {
-        if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.prisoner.pos.x, r.prisoner.pos.z)) < 2.5f) {
+        if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.prisoner.pos.x, r.prisoner.pos.z)) < 2.6f) {
+            startAnim(s, PlayerAnim::Unlock, 0.42f, activeHeldItem(s));
             r.prisoner.freed = true;
             s.prisonersFreed++;
             addItem(s, r.prisoner.rewardItem);
             pushToast(s, r.prisoner.message, 5.0f);
+            updateObjective(s);
             return;
         }
     }
 
-    // 5. Final Revival in Tower Lab
-    if ((r.hasSwitchConsole && glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.switchPos.x, r.switchPos.z)) < 2.3f) ||
+    // 4. Final Revival in Tower Lab
+    if ((r.hasSwitchConsole && glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.switchPos.x, r.switchPos.z)) < 2.4f) ||
         (r.hasFrankieSlab && glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.slabPos.x, r.slabPos.z)) < 2.6f)) {
+        startAnim(s, PlayerAnim::Unlock, 0.45f, ItemType::Fuse);
         if (organCount(s) == 5 && s.hasFuse) {
             s.phase = GamePhase::Victory;
             s.victoryTimer = 0.0f;
@@ -428,17 +539,22 @@ void GameLogic::handleInteract(GameState& s) {
         }
     }
 
-    // 6. Drink selected Elixir (or smart fallback if carrying one)
-    if (!s.inventory.empty() && s.inventory[s.selectedSlot] == ItemType::Elixir) {
+    // 5. Drink Elixir
+    ItemType held = activeHeldItem(s);
+    if (held == ItemType::Elixir) {
+        startAnim(s, PlayerAnim::Drink, 0.50f, ItemType::Elixir);
         consumeItem(s, ItemType::Elixir);
         s.bpm = std::max(BPM_BASE, s.bpm - 75.0f);
+        spawnBurst(s, pp + glm::vec3(0, 1.2f, 0), glm::vec4(0.32f, 0.98f, 0.85f, 0.9f), 14, 3, 1.5f);
         pushToast(s, "Drank Calming Elixir! Heart rate steadied.");
         return;
     }
-    if (s.bpm > 140.0f && consumeItem(s, ItemType::Elixir)) {
-        s.bpm = std::max(BPM_BASE, s.bpm - 75.0f);
-        pushToast(s, "Emergency Elixir! Heart rate steadied.");
-        return;
+
+    // 6. ALWAYS swing / perform action with held item so pressing E feels responsive!
+    if (itemToKeyColor(held) != KeyColor::None) {
+        startAnim(s, PlayerAnim::Unlock, 0.36f, held);
+    } else {
+        startAnim(s, PlayerAnim::Swing, 0.38f, held);
     }
 }
 
@@ -447,6 +563,10 @@ void GameLogic::updateEnemies(GameState& s, float dt) {
     const bool calmSafe = s.inSanctuary;
 
     for (auto& e : s.enemies) {
+        if (e.stunTimer > 0.0f) {
+            e.stunTimer = std::max(0.0f, e.stunTimer - dt);
+            continue;
+        }
         e.animPhase += dt * (e.type == EnemyType::Ghost ? 2.6f : 5.5f);
         if (e.attackCooldown > 0.0f) e.attackCooldown -= dt;
 
@@ -454,14 +574,12 @@ void GameLogic::updateEnemies(GameState& s, float dt) {
         toPlayer.y = 0.0f;
         float dist = glm::length(toPlayer);
 
-        // Proximity stress (BPM creeps up when monsters are close)
         if (!calmSafe && dist < 4.2f) {
             float stress = (1.0f - dist / 4.2f) * (e.type == EnemyType::Ghoul ? 11.0f : 7.5f);
             s.bpm += stress * dt;
         }
 
         if (e.type == EnemyType::Ghost) {
-            // Drifts smoothly between patrol points, gently homes when player is close
             glm::vec3 target = (dist < 4.5f && !calmSafe) ? s.playerPos : (e.goingToB ? e.patrolB : e.patrolA);
             glm::vec3 dir = target - e.pos;
             dir.y = 0.0f;
@@ -475,7 +593,6 @@ void GameLogic::updateEnemies(GameState& s, float dt) {
             }
             e.pos.y = 0.28f + 0.16f * std::sin(e.animPhase);
         } else if (e.type == EnemyType::Skeleton) {
-            // Crisp patrol along corridor
             glm::vec3 target = e.goingToB ? e.patrolB : e.patrolA;
             glm::vec3 dir = target - e.pos;
             dir.y = 0.0f;
@@ -489,7 +606,6 @@ void GameLogic::updateEnemies(GameState& s, float dt) {
             }
             e.pos.y = 0.0f;
         } else {
-            // Ghoul: chases when player enters sight range (shorter if dark & no lamp!)
             float sight = (r.dark && !s.hasLamp) ? 4.0f : 6.2f;
             if (dist < sight && !calmSafe) {
                 e.alert = true;
@@ -503,7 +619,6 @@ void GameLogic::updateEnemies(GameState& s, float dt) {
             resolveCollisions(s, e.pos, 0.38f);
         }
 
-        // Hit / terror spike on contact
         if (!calmSafe && dist < 0.88f && s.invulnTimer <= 0.0f && e.attackCooldown <= 0.0f) {
             float spike = (e.type == EnemyType::Ghoul) ? 34.0f : (e.type == EnemyType::Skeleton ? 26.0f : 22.0f);
             s.bpm += spike;
@@ -512,7 +627,7 @@ void GameLogic::updateEnemies(GameState& s, float dt) {
             glm::vec3 push = (dist > 0.01f) ? (toPlayer / dist) : glm::vec3(0, 0, 1);
             s.playerPos += push * 0.95f;
             resolveCollisions(s, s.playerPos, 0.36f);
-            pushToast(s, e.type == EnemyType::Ghost ? "Spectral chill! Your heart races!" : "Frightened! Pulse surging!");
+            pushToast(s, e.type == EnemyType::Ghost ? "Spectral chill! Swing [E] to repel!" : "Frightened! Swing [E] to knock back!");
         }
     }
 }
@@ -525,10 +640,8 @@ void GameLogic::updateHeartbeat(GameState& s, float dt) {
     if (s.inSanctuary) {
         s.bpm = std::max(BPM_BASE, s.bpm - 28.0f * dt);
     } else if (r.dark && !s.hasLamp) {
-        // Darkness dread without the lamp!
         s.bpm += 2.6f * dt;
     } else {
-        // Natural slow calm when safe
         s.bpm = std::max(BPM_BASE, s.bpm - 1.4f * dt);
     }
 
@@ -539,7 +652,6 @@ void GameLogic::updateHeartbeat(GameState& s, float dt) {
         return;
     }
 
-    // Beat cycle & realistic ECG P-Q-R-S-T waveform
     float beatsPerSec = s.bpm / 60.0f;
     s.ecgPhase += beatsPerSec * dt;
     if (s.ecgPhase >= 1.0f) {
@@ -553,16 +665,15 @@ void GameLogic::updateHeartbeat(GameState& s, float dt) {
     while (s.ecgSampleAccum >= sampleStep) {
         s.ecgSampleAccum -= sampleStep;
         float t = s.ecgPhase;
-        float y = 0.0f;
         auto gauss = [](float x, float c, float w) {
             float d = (x - c) / w;
             return std::exp(-d * d);
         };
-        y +=  0.16f * gauss(t, 0.16f, 0.045f); // P wave
-        y += -0.18f * gauss(t, 0.28f, 0.015f); // Q dip
-        y +=  1.00f * gauss(t, 0.31f, 0.016f); // R spike
-        y += -0.32f * gauss(t, 0.35f, 0.016f); // S dip
-        y +=  0.26f * gauss(t, 0.56f, 0.065f); // T wave
+        float y =  0.16f * gauss(t, 0.16f, 0.045f)
+                + -0.18f * gauss(t, 0.28f, 0.015f)
+                +  1.00f * gauss(t, 0.31f, 0.016f)
+                + -0.32f * gauss(t, 0.35f, 0.016f)
+                +  0.26f * gauss(t, 0.56f, 0.065f);
         s.ecgHistory[s.ecgWriteIdx] = y;
         s.ecgWriteIdx = (s.ecgWriteIdx + 1) % s.ecgHistory.size();
     }
@@ -594,17 +705,12 @@ void GameLogic::updateStormAndVFX(GameState& s, float dt) {
     const RoomData& r = s.world.getRoom(s.currentRoom);
     s.lightningVerts.clear();
 
-    // Storm flashes
     s.stormTimer -= dt;
     if (s.stormTimer <= 0.0f) {
         s.lightningFlash = (r.outdoor || r.hasFrankieSlab) ? (0.85f + randFloat(s) * 0.15f) : 0.35f;
         s.stormTimer = (s.phase == GamePhase::Victory) ? (0.28f + randFloat(s) * 0.25f) : (6.0f + randFloat(s) * 8.0f);
     }
     s.lightningFlash = std::max(0.0f, s.lightningFlash - dt * (s.phase == GamePhase::Victory ? 2.2f : 3.2f));
-
-    // Tesla arcs in Tower Lab & Dynamo Workshop
-    s.sparkArcTimer -= dt;
-    if (s.sparkArcTimer <= 0.0f) s.sparkArcTimer = 0.06f;
 
     std::vector<glm::vec3> coilTops;
     for (const auto& pr : r.props) {
@@ -624,31 +730,27 @@ void GameLogic::updateStormAndVFX(GameState& s, float dt) {
         addLightningBolt(s, r.slabPos + glm::vec3(0.0f, 8.5f, 0.0f), r.slabPos + glm::vec3(0.0f, 1.3f, 0.0f), glm::vec4(0.88f, 0.92f, 1.0f, 1.0f), 16, 0.65f);
     }
 
-    // Ambient spawners helper (declared early so rain impact can spawn splash rings)
     auto spawn = [&](Particle p) {
         if (s.particles.size() < MAX_PARTICLES) s.particles.push_back(p);
     };
 
-    // Update particles
     for (size_t i = 0; i < s.particles.size(); ) {
         Particle& p = s.particles[i];
         p.life += dt;
         p.pos += p.vel * dt;
 
         if (p.kind == 0 && p.pos.y < 0.0f) {
-            // Spawn subtle expanding concentric rain splash ring on wet floor!
-            if (randFloat(s) < 0.28f) {
+            if (randFloat(s) < 0.14f) {
                 Particle sp{};
                 sp.pos = glm::vec3(p.pos.x, 0.025f, p.pos.z);
                 sp.vel = glm::vec3(0.0f);
-                sp.color = glm::vec4(0.68f, 0.78f, 0.98f, 0.34f);
+                sp.color = glm::vec4(0.55f, 0.66f, 0.92f, 0.28f);
                 sp.size = 0.05f;
                 sp.life = 0.0f;
-                sp.maxLife = 0.42f;
-                sp.kind = 5; // splash ring
+                sp.maxLife = 0.36f;
+                sp.kind = 5;
                 spawn(sp);
             }
-            // Recycle rain streak seamlessly
             p.pos.y = 6.5f + randFloat(s) * 1.5f;
             p.pos.x = ROOM_MIN_X + randFloat(s) * ROOM_W;
             p.pos.z = ROOM_MIN_Z + randFloat(s) * ROOM_D;
@@ -656,14 +758,8 @@ void GameLogic::updateStormAndVFX(GameState& s, float dt) {
             ++i;
             continue;
         }
-        if (p.kind == 5) {
-            // Expand splash ring smoothly
-            p.size = 0.06f + (p.life / p.maxLife) * 0.36f;
-        }
-        if (p.kind == 6) {
-            // Smoke wisp grows gently as it rises
-            p.size += dt * 0.24f;
-        }
+        if (p.kind == 5) p.size = 0.05f + (p.life / p.maxLife) * 0.28f;
+        if (p.kind == 6) p.size += dt * 0.22f;
         if (p.life >= p.maxLife) {
             s.particles[i] = s.particles.back();
             s.particles.pop_back();
@@ -672,82 +768,78 @@ void GameLogic::updateStormAndVFX(GameState& s, float dt) {
         ++i;
     }
 
-    if (r.outdoor && s.particles.size() < 340) {
-        for (int k = 0; k < 8; ++k) {
-            Particle p{};
-            p.pos = glm::vec3(ROOM_MIN_X + randFloat(s) * ROOM_W, 6.2f, ROOM_MIN_Z + randFloat(s) * ROOM_D);
-            p.vel = glm::vec3(-0.7f, -12.5f, 0.45f);
-            p.color = glm::vec4(0.64f, 0.74f, 0.98f, 0.34f);
-            p.size = 0.14f;
-            p.maxLife = 1.5f;
-            p.kind = 0;
-            spawn(p);
-        }
-    }
-
-    // Torch/brazier/candelabra embers & rising smoke wisps, sanctuary motes, Tesla sparks
     for (const auto& pr : r.props) {
-        if ((pr.type == PropType::Torch || pr.type == PropType::Candelabra || pr.type == PropType::Brazier)) {
+        // Golden sparkle hints over undug marked graves!
+        if (pr.type == PropType::GraveMound && pr.isMarkedGrave && !pr.dug && randFloat(s) < dt * 7.5f) {
+            Particle sp{};
+            sp.pos = pr.pos + glm::vec3((randFloat(s) - 0.5f) * 0.7f, 0.15f, (randFloat(s) - 0.5f) * 1.1f);
+            sp.vel = glm::vec3(0.0f, 0.55f + randFloat(s) * 0.45f, 0.0f);
+            sp.color = glm::vec4(1.0f, 0.85f, 0.35f, 0.9f);
+            sp.size = 0.052f;
+            sp.maxLife = 1.1f;
+            sp.kind = 1;
+            spawn(sp);
+        }
+        if (pr.type == PropType::Torch || pr.type == PropType::Candelabra || pr.type == PropType::Brazier) {
             float fy = (pr.type == PropType::Torch) ? 0.56f : (pr.type == PropType::Brazier ? 1.28f : 2.08f);
             float fz = (pr.type == PropType::Torch) ? 0.42f : 0.0f;
-            float rate = (pr.type == PropType::Brazier) ? 20.0f : 10.0f;
+            float rate = (pr.type == PropType::Brazier) ? 16.0f : 8.0f;
             if (randFloat(s) < dt * rate) {
                 Particle p{};
-                p.pos = pr.pos + glm::vec3((randFloat(s) - 0.5f) * 0.32f, fy, fz + (randFloat(s) - 0.5f) * 0.32f);
-                p.vel = glm::vec3((randFloat(s) - 0.5f) * 0.55f, 1.0f + randFloat(s) * 1.15f, (randFloat(s) - 0.5f) * 0.55f);
-                p.color = glm::vec4(1.0f, 0.52f + randFloat(s) * 0.32f, 0.12f, 0.98f);
-                p.size = 0.048f + randFloat(s) * 0.024f;
-                p.maxLife = 0.65f + randFloat(s) * 0.55f;
+                p.pos = pr.pos + glm::vec3((randFloat(s) - 0.5f) * 0.30f, fy, fz + (randFloat(s) - 0.5f) * 0.30f);
+                p.vel = glm::vec3((randFloat(s) - 0.5f) * 0.50f, 1.0f + randFloat(s) * 1.1f, (randFloat(s) - 0.5f) * 0.50f);
+                p.color = glm::vec4(1.0f, 0.52f + randFloat(s) * 0.32f, 0.12f, 0.95f);
+                p.size = 0.045f + randFloat(s) * 0.02f;
+                p.maxLife = 0.6f + randFloat(s) * 0.5f;
                 p.kind = 1;
                 spawn(p);
             }
-            if (randFloat(s) < dt * (pr.type == PropType::Brazier ? 8.0f : 3.5f)) {
+            if (randFloat(s) < dt * (pr.type == PropType::Brazier ? 6.0f : 2.5f)) {
                 Particle sm{};
-                sm.pos = pr.pos + glm::vec3((randFloat(s) - 0.5f) * 0.22f, fy + 0.32f, fz + (randFloat(s) - 0.5f) * 0.22f);
-                sm.vel = glm::vec3((randFloat(s) - 0.5f) * 0.28f, 0.72f + randFloat(s) * 0.35f, (randFloat(s) - 0.5f) * 0.28f);
-                sm.color = glm::vec4(0.10f, 0.09f, 0.11f, 0.26f);
+                sm.pos = pr.pos + glm::vec3((randFloat(s) - 0.5f) * 0.2f, fy + 0.32f, fz + (randFloat(s) - 0.5f) * 0.2f);
+                sm.vel = glm::vec3((randFloat(s) - 0.5f) * 0.25f, 0.72f + randFloat(s) * 0.32f, (randFloat(s) - 0.5f) * 0.25f);
+                sm.color = glm::vec4(0.10f, 0.09f, 0.11f, 0.22f);
                 sm.size = 0.18f;
-                sm.maxLife = 1.4f + randFloat(s) * 0.7f;
-                sm.kind = 6; // dark translucent smoke wisp
+                sm.maxLife = 1.3f + randFloat(s) * 0.6f;
+                sm.kind = 6;
                 spawn(sm);
             }
         }
-        if (pr.type == PropType::TeslaCoil && randFloat(s) < dt * (s.phase == GamePhase::Victory ? 28.0f : 12.0f)) {
+        if (pr.type == PropType::TeslaCoil && randFloat(s) < dt * (s.phase == GamePhase::Victory ? 24.0f : 10.0f)) {
             Particle p{};
             p.pos = pr.pos + glm::vec3(0.0f, 2.85f * pr.scale.y, 0.0f);
-            p.vel = glm::vec3((randFloat(s) - 0.5f) * 4.5f, (randFloat(s) - 0.2f) * 3.5f, (randFloat(s) - 0.5f) * 4.5f);
+            p.vel = glm::vec3((randFloat(s) - 0.5f) * 4.2f, (randFloat(s) - 0.2f) * 3.2f, (randFloat(s) - 0.5f) * 4.2f);
             p.color = glm::vec4(0.65f, 0.52f, 1.0f, 1.0f);
-            p.size = 0.075f;
-            p.maxLife = 0.35f + randFloat(s) * 0.25f;
+            p.size = 0.07f;
+            p.maxLife = 0.32f + randFloat(s) * 0.22f;
             p.kind = 4;
             spawn(p);
         }
     }
-    if (r.hasSanctuary && randFloat(s) < dt * 16.0f) {
+    if (r.hasSanctuary && randFloat(s) < dt * 14.0f) {
         float a = randFloat(s) * glm::two_pi<float>();
         Particle p{};
         p.pos = r.sanctuaryPos + glm::vec3(std::cos(a) * 1.15f, 0.15f + randFloat(s) * 0.4f, std::sin(a) * 1.15f);
-        p.vel = glm::vec3(0.0f, 0.65f + randFloat(s) * 0.5f, 0.0f);
-        p.color = glm::vec4(0.45f, 0.95f, 1.0f, 0.85f);
-        p.size = 0.065f;
-        p.maxLife = 1.6f;
+        p.vel = glm::vec3(0.0f, 0.62f + randFloat(s) * 0.45f, 0.0f);
+        p.color = glm::vec4(0.45f, 0.95f, 1.0f, 0.8f);
+        p.size = 0.06f;
+        p.maxLife = 1.5f;
         p.kind = 3;
         spawn(p);
     }
     for (const auto& e : s.enemies) {
-        if (e.type == EnemyType::Ghost && randFloat(s) < dt * 10.0f) {
+        if (e.type == EnemyType::Ghost && randFloat(s) < dt * 8.0f) {
             Particle p{};
-            p.pos = e.pos + glm::vec3((randFloat(s) - 0.5f) * 0.5f, 0.5f + randFloat(s) * 0.9f, (randFloat(s) - 0.5f) * 0.5f);
-            p.vel = glm::vec3((randFloat(s) - 0.5f) * 0.3f, 0.45f, (randFloat(s) - 0.5f) * 0.3f);
-            p.color = glm::vec4(0.32f, 0.95f, 0.78f, 0.72f);
-            p.size = 0.07f;
-            p.maxLife = 0.9f;
+            p.pos = e.pos + glm::vec3((randFloat(s) - 0.5f) * 0.45f, 0.5f + randFloat(s) * 0.85f, (randFloat(s) - 0.5f) * 0.45f);
+            p.vel = glm::vec3((randFloat(s) - 0.5f) * 0.25f, 0.42f, (randFloat(s) - 0.5f) * 0.25f);
+            p.color = glm::vec4(0.28f, 0.88f, 0.72f, 0.62f);
+            p.size = 0.065f;
+            p.maxLife = 0.85f;
             p.kind = 3;
             spawn(p);
         }
     }
 
-    // Pack GPU buffer
     s.particleGPUVerts.clear();
     for (const auto& p : s.particles) {
         float fade = (p.kind == 0) ? 1.0f : (1.0f - p.life / p.maxLife);
@@ -758,19 +850,45 @@ void GameLogic::updateStormAndVFX(GameState& s, float dt) {
 }
 
 void GameLogic::update(GameState& s, const InputState& in, float dt) {
-    dt = std::min(dt, 0.05f);
+    // Allow larger dt clamp (0.10s) so low-FPS GPUs don't feel slow-motion!
+    dt = std::min(dt, 0.10f);
     s.totalTime += dt;
 
     if (s.roomBannerTimer > 0.0f) s.roomBannerTimer = std::max(0.0f, s.roomBannerTimer - dt);
-    if (s.roomTransitionFade > 0.0f) s.roomTransitionFade = std::max(0.0f, s.roomTransitionFade - dt * 2.4f);
     if (s.toastTimer > 0.0f) s.toastTimer = std::max(0.0f, s.toastTimer - dt);
     if (s.invulnTimer > 0.0f) s.invulnTimer = std::max(0.0f, s.invulnTimer - dt);
+
+    // Smooth doorway fade + slide transition
+    if (s.transitionState == 1) {
+        s.roomTransitionFade = std::min(1.0f, s.roomTransitionFade + dt * 7.5f);
+        if (s.roomTransitionFade >= 1.0f) {
+            enterRoom(s, s.pendingRoomId, s.pendingSpawnPos);
+            // Offset slide opposite entry wall so new room glides naturally into view!
+            glm::vec2 off(0.0f);
+            if (s.pendingEntryDir == Direction::South) off = glm::vec2(-2.2f, -2.2f);      // moved North
+            else if (s.pendingEntryDir == Direction::North) off = glm::vec2(2.2f, 2.2f);  // moved South
+            else if (s.pendingEntryDir == Direction::West) off = glm::vec2(2.2f, -2.2f);  // moved East
+            else off = glm::vec2(-2.2f, 2.2f);                                            // moved West
+            s.roomSlideOffset = off;
+            s.transitionState = 2;
+        }
+        updateStormAndVFX(s, dt);
+        return;
+    } else if (s.transitionState == 2) {
+        s.roomTransitionFade = std::max(0.0f, s.roomTransitionFade - dt * 4.2f);
+        s.roomSlideOffset *= std::max(0.0f, 1.0f - dt * 9.5f);
+        if (s.roomTransitionFade <= 0.005f) {
+            s.roomTransitionFade = 0.0f;
+            s.roomSlideOffset = glm::vec2(0.0f);
+            s.transitionState = 0;
+        }
+    }
 
     if (s.phase == GamePhase::Title) {
         updateStormAndVFX(s, dt);
         if (in.startPressed || in.interactPressed) {
             s.phase = GamePhase::Playing;
-            pushToast(s, "Find the Spade, Lamp & Pickaxe. Gather all 5 organs to revive Frankie!");
+            pushToast(s, "Walk onto items to pick them up. Press E to swing/use!");
         }
         return;
     }
@@ -801,15 +919,16 @@ void GameLogic::update(GameState& s, const InputState& in, float dt) {
         return;
     }
 
-    // Playing state
     if (in.cyclePressed && !s.inventory.empty()) {
         s.selectedSlot = (s.selectedSlot + 1) % static_cast<int>(s.inventory.size());
     }
 
     updateMovement(s, in, dt);
+    updateAutoPickup(s);
     if (in.interactPressed) {
         handleInteract(s);
     }
+    updateActionAnim(s, dt);
     updatePrompt(s);
     updateEnemies(s, dt);
     updateHeartbeat(s, dt);

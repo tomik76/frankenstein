@@ -27,30 +27,40 @@ struct Particle {
     float size = 0.08f;
     float life = 0.0f;
     float maxLife = 1.0f;
-    uint32_t kind = 0; // 0=rain, 1=ember, 2=dust, 3=ectoplasm, 4=spark
+    uint32_t kind = 0; // 0=rain, 1=ember, 2=dust, 3=ectoplasm, 4=spark, 5=splash, 6=smoke
 };
 
 struct GameState {
     WorldData world;
     GamePhase phase = GamePhase::Title;
 
-    // Room & transition
+    // Room & smooth fade+slide transition
     int currentRoom = WorldData::roomId(1, 5);
     std::array<bool, ROOM_COUNT> visited{};
     float roomBannerTimer = 0.0f;
     float roomTransitionFade = 0.0f;
+    int transitionState = 0; // 0=idle, 1=fading out, 2=fading in
+    int pendingRoomId = -1;
+    glm::vec3 pendingSpawnPos{0.0f};
+    Direction pendingEntryDir = Direction::South;
+    glm::vec2 roomSlideOffset{0.0f};
 
-    // Player (Bride of Frankenstein)
+    // Player (Bride of Frankenstein) & Action Animations
     glm::vec3 playerPos{0.0f, 0.0f, 1.8f};
     float playerYaw = 0.0f;
     float playerWalkPhase = 0.0f;
     bool playerMoving = false;
     float invulnTimer = 0.0f;
+    PlayerAnim playerAnim = PlayerAnim::Idle;
+    float playerAnimTimer = 0.0f;
+    float playerAnimDuration = 0.35f;
+    ItemType animItem = ItemType::None;
+    bool swingImpactDone = false;
 
     // Heartbeat / Cardiac Arrest
     float bpm = BPM_BASE;
     float ecgPhase = 0.0f;
-    float heartbeatPulse = 0.0f; // 0..1 spike per beat
+    float heartbeatPulse = 0.0f;
     std::array<float, 128> ecgHistory{};
     size_t ecgWriteIdx = 0;
     float ecgSampleAccum = 0.0f;
@@ -68,8 +78,9 @@ struct GameState {
     // Entities in active room
     std::vector<EnemyEntity> enemies;
 
-    // Contextual prompt & toast message
+    // HUD guidance & feedback
     std::string actionPrompt;
+    std::string objectiveText;
     std::string toastText;
     float toastTimer = 0.0f;
 
@@ -100,18 +111,25 @@ public:
     bool hasItem(const GameState& s, ItemType item) const;
     void addItem(GameState& s, ItemType item);
     bool consumeItem(GameState& s, ItemType item);
+    ItemType activeHeldItem(const GameState& s) const;
     const RoomData& activeRoom(const GameState& s) const;
 
 private:
     float randFloat(GameState& s);
+    void startAnim(GameState& s, PlayerAnim anim, float duration, ItemType item);
+    void beginRoomTransition(GameState& s, int targetRoom, Direction entryFromDoor);
     void enterRoom(GameState& s, int roomId, glm::vec3 spawnPos);
     void updateMovement(GameState& s, const InputState& in, float dt);
+    void updateAutoPickup(GameState& s);
+    void updateActionAnim(GameState& s, float dt);
     void resolveCollisions(GameState& s, glm::vec3& pos, float radius);
     void updatePrompt(GameState& s);
+    void updateObjective(GameState& s);
     void handleInteract(GameState& s);
     void updateEnemies(GameState& s, float dt);
     void updateHeartbeat(GameState& s, float dt);
     void updateStormAndVFX(GameState& s, float dt);
+    void spawnBurst(GameState& s, glm::vec3 center, glm::vec4 color, int count, uint32_t kind, float speed);
     void addLightningBolt(GameState& s, glm::vec3 a, glm::vec3 b, glm::vec4 color, int segments, float jitter);
     void pushToast(GameState& s, const std::string& msg, float dur = 3.2f);
 };

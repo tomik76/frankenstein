@@ -77,6 +77,8 @@ private:
     fk::GameLogic logic;
     fk::InputState pendingInput;
     bool uiInitialized = false;
+    fk::QualityLevel quality = fk::QualityLevel::Ultra;
+    float fpsSmooth = 60.0f;
 
     std::array<fk::GPUMesh, fk::MESH_COUNT> meshes{};
     fk::TextureArrayGPU albedoArray{};
@@ -87,7 +89,6 @@ private:
     VkSampler shadowSampler = VK_NULL_HANDLE;
     VkSampler linearClampSampler = VK_NULL_HANDLE;
 
-    // Per-frame dynamic buffers
     std::array<vks::Buffer, maxConcurrentFrames> frameUBOs{};
     std::array<vks::Buffer, maxConcurrentFrames> reflectUBOs{};
     std::array<std::array<vks::Buffer, 6>, maxConcurrentFrames> pointFaceUBOs{};
@@ -95,7 +96,6 @@ private:
     std::array<vks::Buffer, maxConcurrentFrames> particleBuffers{};
     std::array<vks::Buffer, maxConcurrentFrames> lightningBuffers{};
 
-    // Render targets & render passes
     fk::RenderTarget shadowRT{};
     VkRenderPass shadowRenderPass = VK_NULL_HANDLE;
     VkFramebuffer shadowFB = VK_NULL_HANDLE;
@@ -135,9 +135,7 @@ private:
     VkRenderPass bloomDownRenderPass = VK_NULL_HANDLE;
     VkRenderPass bloomUpRenderPass = VK_NULL_HANDLE;
 
-    // Descriptor pool, layouts & sets
     VkDescriptorPool gameDescPool = VK_NULL_HANDLE;
-
     VkDescriptorSetLayout sceneSetLayout = VK_NULL_HANDLE;
     std::array<VkDescriptorSet, maxConcurrentFrames> sceneDescSets{};
     std::array<VkDescriptorSet, maxConcurrentFrames> reflectDescSets{};
@@ -162,7 +160,6 @@ private:
     VkDescriptorSetLayout postSetLayout = VK_NULL_HANDLE;
     VkDescriptorSet postDescSet = VK_NULL_HANDLE;
 
-    // Pipeline layouts & pipelines
     VkPipelineLayout pbrPipeLayout = VK_NULL_HANDLE;
     VkPipeline shadowPipeline = VK_NULL_HANDLE;
     VkPipeline prepassPipeline = VK_NULL_HANDLE;
@@ -202,7 +199,6 @@ private:
     VkPipelineLayout postPipeLayout = VK_NULL_HANDLE;
     VkPipeline postPipeline = VK_NULL_HANDLE;
 
-    // Per-frame draw lists
     std::vector<fk::DrawCallItem> opaqueDraws;
     std::vector<fk::DrawCallItem> alphaDraws;
     std::vector<fk::FireInstance> fireInstances;
@@ -210,7 +206,8 @@ private:
     fk::FrameUBO currentUBO{};
     fk::FrameUBO reflectUBO{};
 
-    // Setup helpers
+    void autoDetectQuality();
+    void cycleQuality();
     void createSamplers();
     void createDummyTexture();
     void uploadProceduralTextures();
@@ -220,6 +217,7 @@ private:
     void createStaticTargets();
     void createOffscreenTargets();
     void destroyOffscreenTargets();
+    void clearOffscreenDefaults();
     void createFramebuffers();
     void createDescriptors();
     void updateOffscreenDescriptors();

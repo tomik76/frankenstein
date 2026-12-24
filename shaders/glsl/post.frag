@@ -9,6 +9,7 @@ layout(set = 0, binding = 1) uniform sampler2D bloomTex;
 layout(push_constant) uniform PostPC {
     vec4 params0; // x=bpmNorm, y=heartbeatPulse, z=lightningFlash, w=time
     vec4 params1; // x=exposure (neg = manual sRGB encode), y=bloomStrength, z=vignette, w=gameOverFade
+    vec4 params2; // x=roomTransitionFade [0..1]
 } pc;
 
 vec3 acesFilmic(vec3 x) {
@@ -44,6 +45,7 @@ void main() {
     float bloomStr = pc.params1.y;
     float vigAmt = pc.params1.z;
     float gameOver = pc.params1.w;
+    float roomFade = clamp(pc.params2.x, 0.0, 1.0);
 
     vec2 centered = inUV - 0.5;
     float ca = (0.0007 + bpmNorm * 0.0028 * (0.4 + 0.6 * pulse));
@@ -56,36 +58,30 @@ void main() {
 
     vec3 bloom = texture(bloomTex, inUV).rgb;
     col += bloom * bloomStr;
-
-    // Storm flash boost
     col *= (1.0 + flash * 0.25);
 
-    // Rich ACES filmic tone map with deep gothic blacks
     col = acesFilmic(col * exposure);
-    // Subtle cinematic shadow anchor (kills any milky gray wash!)
     col = pow(col, vec3(1.06));
 
-    // Soft optical vignette
     float dist = length(centered * vec2(1.18, 1.0));
     float vig = smoothstep(0.95, 0.30, dist);
     col *= mix(1.0 - vigAmt, 1.0, vig);
 
-    // Heartbeat panic crimson edge pulse
     float redPulse = bpmNorm * bpmNorm * (0.30 + 0.70 * pulse);
     float edge = smoothstep(0.28, 0.85, dist);
     col = mix(col, vec3(0.75, 0.03, 0.05), clamp(edge * redPulse * 0.62, 0.0, 0.72));
 
-    // Cardiac arrest desaturation fade
     if (gameOver > 0.001) {
         float lum = dot(col, vec3(0.299, 0.587, 0.114));
         col = mix(col, vec3(lum * 0.38, lum * 0.08, lum * 0.10), gameOver * 0.88);
     }
 
-    // Ultra-subtle film grain (12x weaker than before — zero TV static!)
+    // Smooth obsidian room-transition fade!
+    col = mix(col, vec3(0.006, 0.007, 0.014), smoothstep(0.0, 1.0, roomFade));
+
     float grain = (hash12(gl_FragCoord.xy + fract(time) * 73.1) - 0.5) * 0.009;
     col = clamp(col + grain, 0.0, 1.0);
 
-    // Encode sRGB ONLY if swapchain image is UNORM (zero double-gamma!)
     if (manualSRGB) {
         col = linearToSRGB(col);
     }
