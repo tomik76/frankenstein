@@ -2543,7 +2543,7 @@ void FrankensteinApp::updateGameHUD() {
         if (game.roomBannerTimer > 0.0f && game.transitionState == 0) {
             float a = std::min(1.0f, game.roomBannerTimer * 0.85f);
             ImGui::SetNextWindowPos(ImVec2(W * 0.5f, 114), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
-            ImGui::Begin("##Banner", nullptr, noDecor | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground);
+            ImGui::Begin("##Banner", nullptr, noDecor | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
             ImGui::SetWindowFontScale(1.35f);
             ImGui::TextColored(ImVec4(0.98f, 0.92f, 0.72f, a), "%s", r.name.c_str());
             ImGui::SetWindowFontScale(1.0f);
