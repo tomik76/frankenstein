@@ -80,6 +80,15 @@ private:
     fk::QualityLevel quality = fk::QualityLevel::Ultra;
     float fpsSmooth = 60.0f;
 
+    // Smoothed Bride visual rig state (eliminates jerky snapping!)
+    glm::vec3 rigHandPos{0.28f, 0.84f, 0.24f};
+    float rigItemPitch = 0.95f;
+    float rigItemRoll = -0.18f;
+    float rigBodyPitch = 0.0f;
+    float rigBodyTwist = 0.0f;
+    float rigBodyY = 0.0f;
+    float rigDressScaleY = 1.0f;
+
     std::array<fk::GPUMesh, fk::MESH_COUNT> meshes{};
     fk::TextureArrayGPU albedoArray{};
     fk::TextureArrayGPU normalArray{};
@@ -236,7 +245,7 @@ private:
     VkPipelineShaderStageCreateInfo loadGameShader(const std::string& filename, VkShaderStageFlagBits stage);
 
     void gatherInput(fk::InputState& in);
-    void buildSceneDraws();
+    void buildSceneDraws(float dt);
     void updateFrameUBO(uint32_t frameIdx);
     void recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx);
     void updateGameHUD();

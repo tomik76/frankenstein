@@ -16,15 +16,12 @@
 
 namespace fk {
 
-// ============================================================================
-// World & Grid Constants
-// ============================================================================
 constexpr int GRID_W = 6;
 constexpr int GRID_H = 6;
-constexpr int ROOM_COUNT = GRID_W * GRID_H; // 36 rooms
+constexpr int ROOM_COUNT = GRID_W * GRID_H;
 
-constexpr int ROOM_W = 14; // tiles along X (-7 .. +7)
-constexpr int ROOM_D = 12; // tiles along Z (-6 .. +6)
+constexpr int ROOM_W = 14;
+constexpr int ROOM_D = 12;
 constexpr float TILE_SIZE = 1.0f;
 constexpr float WALL_HEIGHT = 3.5f;
 constexpr float CUTAWAY_HEIGHT = 0.48f;
@@ -46,14 +43,11 @@ constexpr uint32_t BLOOM_MIP_COUNT = 5;
 constexpr float BPM_BASE = 70.0f;
 constexpr float BPM_FATAL = 200.0f;
 
-// ============================================================================
-// Enums
-// ============================================================================
 enum class Direction : uint8_t {
-    North = 0, // -Z
-    East  = 1, // +X
-    South = 2, // +Z
-    West  = 3  // -X
+    North = 0,
+    East  = 1,
+    South = 2,
+    West  = 3
 };
 
 enum class ZoneType : uint8_t {
@@ -143,7 +137,10 @@ enum class PropType : uint8_t {
     SkullPile,
     Bookshelf,
     ChainHang,
-    CrossBroken
+    CrossBroken,
+    Ditch,     // Sunken open grave / trench to jump over [Space]!
+    WallMoss,  // Overgrown moss & ivy draped down damp brick walls!
+    FloorMoss  // Creeping moss patch on flagstones & corners!
 };
 
 enum class GamePhase : uint8_t {
@@ -157,8 +154,8 @@ enum class GamePhase : uint8_t {
 enum class PlayerAnim : uint8_t {
     Idle   = 0,
     Walk   = 1,
-    Swing  = 2, // Digging / idle tool swing
-    Bash   = 3, // Overhead enemy bonk!
+    Swing  = 2,
+    Bash   = 3,
     Pickup = 4,
     Unlock = 5,
     Drink  = 6
@@ -246,12 +243,12 @@ enum MeshId : uint32_t {
     MESH_THRESHOLD_STEP,
     MESH_FENCE_SPIKES,
     MESH_DIORAMA_SKIRT,
+    MESH_DITCH,
+    MESH_WALL_MOSS,
+    MESH_FLOOR_MOSS,
     MESH_COUNT
 };
 
-// ============================================================================
-// Helper Functions
-// ============================================================================
 inline glm::vec3 keyColorRGB(KeyColor c) {
     switch (c) {
         case KeyColor::Iron:     return glm::vec3(0.76f, 0.80f, 0.88f);
@@ -375,9 +372,6 @@ inline Direction oppositeDir(Direction d) {
     return static_cast<Direction>((static_cast<uint8_t>(d) + 2) & 3);
 }
 
-// ============================================================================
-// World Data Structures
-// ============================================================================
 struct DoorInfo {
     DoorState state = DoorState::Solid;
     int targetRoom = -1;
@@ -400,7 +394,7 @@ struct PropInstance {
     float radius = 0.45f;
     bool isMarkedGrave = false;
     bool dug = false;
-    float digProgress = 0.0f; // 0..1 (3 spade hits!)
+    float digProgress = 0.0f;
     ItemType graveLoot = ItemType::None;
 };
 
@@ -461,14 +455,11 @@ struct EnemyEntity {
     bool alert = false;
     float attackCooldown = 0.0f;
     float stunTimer = 0.0f;
-    float hitReactTimer = 0.0f; // squash/cower/recoil reaction when bonked!
+    float hitReactTimer = 0.0f;
     float hitReactYaw = 0.0f;
     int hp = 3;
 };
 
-// ============================================================================
-// GPU Vertex & Uniform / Push Constant Structures (byte-for-byte GLSL match)
-// ============================================================================
 struct Vertex {
     glm::vec3 pos;
     glm::vec3 normal;

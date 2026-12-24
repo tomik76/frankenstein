@@ -14,6 +14,7 @@ struct InputState {
     bool left = false;
     bool right = false;
     bool interactPressed = false;
+    bool jumpPressed = false;
     bool cyclePressed = false;
     bool startPressed = false;
     bool pausePressed = false;
@@ -34,7 +35,6 @@ struct GameState {
     WorldData world;
     GamePhase phase = GamePhase::Title;
 
-    // Room & smooth fade+slide transition
     int currentRoom = WorldData::roomId(1, 5);
     std::array<bool, ROOM_COUNT> visited{};
     float roomBannerTimer = 0.0f;
@@ -45,26 +45,33 @@ struct GameState {
     Direction pendingEntryDir = Direction::South;
     glm::vec2 roomSlideOffset{0.0f};
 
-    // Player & Combat/Digging Animations
+    // Player, Jump & Combat/Digging Animations
     glm::vec3 playerPos{0.0f, 0.0f, 1.8f};
     float playerYaw = 0.0f;
     float playerWalkPhase = 0.0f;
     bool playerMoving = false;
-    bool combatReady = false; // Tool automatically raises into attack stance when enemy is near!
+    float playerJumpY = 0.0f;
+    float playerJumpVel = 0.0f;
+    bool playerGrounded = true;
+    float landSquashTimer = 0.0f;
+    bool combatReady = false;
     float invulnTimer = 0.0f;
     PlayerAnim playerAnim = PlayerAnim::Idle;
     float playerAnimTimer = 0.0f;
-    float playerAnimDuration = 0.35f;
+    float playerAnimDuration = 0.50f;
     ItemType animItem = ItemType::None;
     bool swingImpactDone = false;
     int bashTargetIdx = -1;
+    int digTargetPropIdx = -1;
 
-    // Feedback juice (screen shake + floating hit text!)
+    // Feedback juice
     float cameraShakeTimer = 0.0f;
     float cameraShakeAmp = 0.0f;
     glm::vec3 bonkWorldPos{0.0f};
     float bonkTimer = 0.0f;
     std::string bonkText;
+    float slashTimer = 0.0f;
+    glm::vec3 slashCenter{0.0f};
 
     // Heartbeat / Cardiac Arrest
     float bpm = BPM_BASE;
@@ -75,7 +82,6 @@ struct GameState {
     float ecgSampleAccum = 0.0f;
     bool inSanctuary = false;
 
-    // Inventory & Organs
     std::vector<ItemType> inventory;
     int selectedSlot = 0;
     std::array<bool, static_cast<size_t>(OrganType::Count)> organsCollected{};
@@ -84,16 +90,13 @@ struct GameState {
     bool hasPickaxe = false;
     bool hasFuse = false;
 
-    // Entities in active room
     std::vector<EnemyEntity> enemies;
 
-    // HUD guidance & feedback
     std::string actionPrompt;
     std::string objectiveText;
     std::string toastText;
     float toastTimer = 0.0f;
 
-    // Storm & Victory
     float totalTime = 0.0f;
     float stormTimer = 6.5f;
     float lightningFlash = 0.0f;
@@ -102,7 +105,6 @@ struct GameState {
     int stepCount = 0;
     int prisonersFreed = 0;
 
-    // Dynamic VFX
     std::vector<Particle> particles;
     std::vector<ParticleVertex> particleGPUVerts;
     std::vector<LightningVertex> lightningVerts;
@@ -131,7 +133,7 @@ private:
     void updateMovement(GameState& s, const InputState& in, float dt);
     void updateAutoPickup(GameState& s);
     void updateActionAnim(GameState& s, float dt);
-    void resolveCollisions(GameState& s, glm::vec3& pos, float radius);
+    void resolveCollisions(GameState& s, glm::vec3& pos, float radius, bool airborne);
     void updatePrompt(GameState& s);
     void updateObjective(GameState& s);
     void handleInteract(GameState& s);

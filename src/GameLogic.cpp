@@ -82,7 +82,7 @@ void GameLogic::spawnBurst(GameState& s, glm::vec3 center, glm::vec4 color, int 
     for (int i = 0; i < count; ++i) {
         if (s.particles.size() >= MAX_PARTICLES) break;
         Particle p{};
-        p.pos = center + glm::vec3((randFloat(s) - 0.5f) * 0.45f, randFloat(s) * 0.35f, (randFloat(s) - 0.5f) * 0.45f);
+        p.pos = center + glm::vec3((randFloat(s) - 0.5f) * 0.45f, randFloat(s) * 0.30f, (randFloat(s) - 0.5f) * 0.45f);
         p.vel = glm::vec3((randFloat(s) - 0.5f) * speed * 1.4f, speed * (0.45f + randFloat(s) * 0.85f), (randFloat(s) - 0.5f) * speed * 1.4f);
         p.color = color;
         p.size = (kind == 1 || kind == 3 || kind == 4) ? 0.068f : 0.115f;
@@ -123,13 +123,20 @@ void GameLogic::init(GameState& s) {
     s.actionPrompt.clear();
     s.playerAnim = PlayerAnim::Idle;
     s.playerAnimTimer = 0.0f;
+    s.playerAnimDuration = 0.50f;
+    s.playerJumpY = 0.0f;
+    s.playerJumpVel = 0.0f;
+    s.playerGrounded = true;
+    s.landSquashTimer = 0.0f;
     s.swingImpactDone = false;
     s.combatReady = false;
     s.bashTargetIdx = -1;
+    s.digTargetPropIdx = -1;
     s.cameraShakeTimer = 0.0f;
     s.cameraShakeAmp = 0.0f;
     s.bonkTimer = 0.0f;
     s.bonkText.clear();
+    s.slashTimer = 0.0f;
     s.transitionState = 0;
     s.roomTransitionFade = 0.0f;
     s.pendingRoomId = -1;
@@ -147,7 +154,7 @@ void GameLogic::init(GameState& s) {
 void GameLogic::restart(GameState& s) {
     init(s);
     s.phase = GamePhase::Playing;
-    pushToast(s, "Walk onto items to pick up. Press E to dig (3x) or bash enemies!");
+    pushToast(s, "WASD: Move | E: Dig/Bash | SPACE: Jump over pits!");
 }
 
 void GameLogic::beginRoomTransition(GameState& s, int targetRoom, Direction entryFromDoor) {
@@ -163,9 +170,13 @@ void GameLogic::enterRoom(GameState& s, int roomId, glm::vec3 spawnPos) {
     s.currentRoom = roomId;
     s.visited[roomId] = true;
     s.playerPos = spawnPos;
+    s.playerJumpY = 0.0f;
+    s.playerJumpVel = 0.0f;
+    s.playerGrounded = true;
     s.roomBannerTimer = 2.8f;
     s.enemies.clear();
     s.bashTargetIdx = -1;
+    s.digTargetPropIdx = -1;
     s.combatReady = false;
 
     const RoomData& r = s.world.getRoom(roomId);
@@ -209,7 +220,7 @@ void GameLogic::enterRoom(GameState& s, int roomId, glm::vec3 spawnPos) {
     updateObjective(s);
 }
 
-void GameLogic::resolveCollisions(GameState& s, glm::vec3& pos, float radius) {
+void GameLogic::resolveCollisions(GameState& s, glm::vec3& pos, float radius, bool airborne) {
     const RoomData& r = s.world.getRoom(s.currentRoom);
     const float minX = ROOM_MIN_X + 0.55f + radius;
     const float maxX = ROOM_MAX_X - 0.55f - radius;
@@ -221,23 +232,40 @@ void GameLogic::resolveCollisions(GameState& s, glm::vec3& pos, float radius) {
     };
 
     if (pos.x < minX) {
-        if (!(allowOpen(Direction::West) && std::abs(pos.z) < DOOR_HALF_W - 0.25f))
-            pos.x = minX;
+        if (!(allowOpen(Direction::West) && std::abs(pos.z) < DOOR_HALF_W - 0.25f)) pos.x = minX;
     }
     if (pos.x > maxX) {
-        if (!(allowOpen(Direction::East) && std::abs(pos.z) < DOOR_HALF_W - 0.25f))
-            pos.x = maxX;
+        if (!(allowOpen(Direction::East) && std::abs(pos.z) < DOOR_HALF_W - 0.25f)) pos.x = maxX;
     }
     if (pos.z < minZ) {
-        if (!(allowOpen(Direction::North) && std::abs(pos.x) < DOOR_HALF_W - 0.25f))
-            pos.z = minZ;
+        if (!(allowOpen(Direction::North) && std::abs(pos.x) < DOOR_HALF_W - 0.25f)) pos.z = minZ;
     }
     if (pos.z > maxZ) {
-        if (!(allowOpen(Direction::South) && std::abs(pos.x) < DOOR_HALF_W - 0.25f))
-            pos.z = maxZ;
+        if (!(allowOpen(Direction::South) && std::abs(pos.x) < DOOR_HALF_W - 0.25f)) pos.z = maxZ;
     }
 
     for (const auto& p : r.props) {
+        // Jump cleanly right over open graves / ditches when airborne!
+        if (p.type == PropType::Ditch) {
+            if (airborne) continue;
+            float ca = std::cos(-p.yaw), sa = std::sin(-p.yaw);
+            float dx = pos.x - p.pos.x;
+            float dz = pos.z - p.pos.z;
+            float lx = dx * ca - dz * sa;
+            float lz = dx * sa + dz * ca;
+            float hx = 0.94f * p.scale.x + radius;
+            float hz = 0.52f * p.scale.z + radius;
+            if (std::abs(lx) < hx && std::abs(lz) < hz) {
+                float ox = hx - std::abs(lx);
+                float oz = hz - std::abs(lz);
+                if (ox < oz) lx = (lx >= 0.0f) ? hx : -hx;
+                else         lz = (lz >= 0.0f) ? hz : -hz;
+                float c2 = std::cos(p.yaw), s2 = std::sin(p.yaw);
+                pos.x = p.pos.x + lx * c2 - lz * s2;
+                pos.z = p.pos.z + lx * s2 + lz * c2;
+            }
+            continue;
+        }
         if (!p.collides || p.radius <= 0.0f) continue;
         glm::vec2 d(pos.x - p.pos.x, pos.z - p.pos.z);
         float dist = glm::length(d);
@@ -255,21 +283,43 @@ void GameLogic::updateMovement(GameState& s, const InputState& in, float dt) {
     const glm::vec3 scrUp    = glm::normalize(glm::vec3(-1.0f, 0.0f, -1.0f));
     const glm::vec3 scrRight = glm::normalize(glm::vec3( 1.0f, 0.0f, -1.0f));
 
+    // Jump with Space!
+    if (in.jumpPressed && s.playerGrounded) {
+        s.playerJumpVel = 6.6f;
+        s.playerGrounded = false;
+        s.landSquashTimer = 0.0f;
+        spawnBurst(s, s.playerPos + glm::vec3(0, 0.05f, 0), glm::vec4(0.58f, 0.56f, 0.50f, 0.55f), 6, 2, 1.1f);
+    }
+
+    if (!s.playerGrounded) {
+        s.playerJumpY += s.playerJumpVel * dt;
+        s.playerJumpVel -= 24.0f * dt;
+        if (s.playerJumpY <= 0.0f) {
+            s.playerJumpY = 0.0f;
+            s.playerJumpVel = 0.0f;
+            s.playerGrounded = true;
+            s.landSquashTimer = 0.18f;
+            spawnBurst(s, s.playerPos + glm::vec3(0, 0.05f, 0), glm::vec4(0.58f, 0.54f, 0.46f, 0.65f), 8, 2, 1.3f);
+            // If player somehow lands dead center on a ditch, nudge gently to nearest rim!
+            resolveCollisions(s, s.playerPos, 0.36f, false);
+        }
+    }
+
     glm::vec3 move(0.0f);
     if (in.up)    move += scrUp;
     if (in.down)  move -= scrUp;
     if (in.right) move += scrRight;
     if (in.left)  move -= scrRight;
 
-    float speedMul = (s.playerAnim == PlayerAnim::Pickup) ? 0.35f
-                   : ((s.playerAnim == PlayerAnim::Swing || s.playerAnim == PlayerAnim::Bash) ? 0.55f : 1.0f);
+    float speedMul = (s.playerAnim == PlayerAnim::Pickup) ? 0.38f
+                   : ((s.playerAnim == PlayerAnim::Swing || s.playerAnim == PlayerAnim::Bash) ? 0.52f : 1.0f);
+    if (!s.playerGrounded) speedMul = 1.15f; // snappy air momentum to clear ditches!
     const float speed = 5.4f * speedMul;
 
     if (glm::length(move) > 0.01f) {
         move = glm::normalize(move);
         s.playerPos += move * speed * dt;
-        // Keep facing enemy only during active Bash wind-up/strike
-        if (s.playerAnim != PlayerAnim::Bash) {
+        if (s.playerAnim != PlayerAnim::Bash && s.playerAnim != PlayerAnim::Swing) {
             s.playerYaw = std::atan2(move.x, move.z);
         }
         s.playerWalkPhase += dt * 12.5f;
@@ -278,7 +328,7 @@ void GameLogic::updateMovement(GameState& s, const InputState& in, float dt) {
         s.playerMoving = false;
     }
 
-    resolveCollisions(s, s.playerPos, 0.36f);
+    resolveCollisions(s, s.playerPos, 0.36f, s.playerJumpY >= 0.08f);
 
     const RoomData& r = s.world.getRoom(s.currentRoom);
     auto tryExit = [&](Direction d) {
@@ -301,11 +351,10 @@ void GameLogic::updateAutoPickup(GameState& s) {
 
     for (auto& pk : r.pickups) {
         if (pk.collected) continue;
-        float dist = glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(pk.pos.x, pk.pos.z));
-        if (dist < 1.15f) {
+        if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(pk.pos.x, pk.pos.z)) < 1.15f) {
             pk.collected = true;
             addItem(s, pk.item);
-            startAnim(s, PlayerAnim::Pickup, 0.44f, pk.item);
+            startAnim(s, PlayerAnim::Pickup, 0.46f, pk.item);
             spawnBurst(s, pk.pos + glm::vec3(0, 0.3f, 0),
                 isOrganItem(pk.item) ? glm::vec4(0.42f, 1.0f, 0.72f, 0.95f) : glm::vec4(1.0f, 0.86f, 0.42f, 0.95f),
                 18, 3, 1.8f);
@@ -327,10 +376,13 @@ void GameLogic::updateActionAnim(GameState& s, float dt) {
         s.playerAnimTimer = std::max(0.0f, s.playerAnimTimer - dt);
         float progress = 1.0f - (s.playerAnimTimer / std::max(s.playerAnimDuration, 0.05f));
 
-        // Overhead BASH impact on enemy head!
-        if (s.playerAnim == PlayerAnim::Bash && !s.swingImpactDone && progress >= 0.42f) {
+        // Overhead BASH impact!
+        if (s.playerAnim == PlayerAnim::Bash && !s.swingImpactDone && progress >= 0.40f) {
             s.swingImpactDone = true;
             glm::vec3 fwd(std::sin(s.playerYaw), 0.0f, std::cos(s.playerYaw));
+            s.slashTimer = 0.28f;
+            s.slashCenter = s.playerPos + fwd * 1.10f + glm::vec3(0.0f, 1.25f, 0.0f);
+
             bool hitAny = false;
             bool isHeavy = (s.animItem == ItemType::Spade || s.animItem == ItemType::Pickaxe);
 
@@ -342,8 +394,8 @@ void GameLogic::updateActionAnim(GameState& s, float dt) {
                 if (dist < 2.65f) {
                     hitAny = true;
                     glm::vec3 push = (dist > 0.01f) ? (d / dist) : fwd;
-                    e.pos += push * (isHeavy ? 1.55f : 0.95f);
-                    if (e.type != EnemyType::Ghost) resolveCollisions(s, e.pos, 0.38f);
+                    e.pos += push * (isHeavy ? 1.50f : 0.95f);
+                    if (e.type != EnemyType::Ghost) resolveCollisions(s, e.pos, 0.38f, false);
                     e.hitReactTimer = 0.90f;
                     e.hitReactYaw = std::atan2(-push.x, -push.z);
                     e.stunTimer = isHeavy ? 1.65f : 0.95f;
@@ -355,7 +407,7 @@ void GameLogic::updateActionAnim(GameState& s, float dt) {
                         16, 4, 2.8f);
 
                     s.cameraShakeTimer = 0.14f;
-                    s.cameraShakeAmp = isHeavy ? 0.26f : 0.14f;
+                    s.cameraShakeAmp = isHeavy ? 0.22f : 0.12f;
                     s.bonkWorldPos = headPos + glm::vec3(0.0f, 0.35f, 0.0f);
                     s.bonkTimer = 0.72f;
                     s.bpm = std::max(BPM_BASE, s.bpm - 6.0f);
@@ -381,19 +433,68 @@ void GameLogic::updateActionAnim(GameState& s, float dt) {
             }
         }
 
-        // Regular ground/dig swing impact puff
-        if (s.playerAnim == PlayerAnim::Swing && !s.swingImpactDone && progress >= 0.45f) {
+        // Digging scoop throws a directional arc of soil clods behind Bride!
+        if (s.playerAnim == PlayerAnim::Swing && !s.swingImpactDone && progress >= 0.48f) {
             s.swingImpactDone = true;
             glm::vec3 fwd(std::sin(s.playerYaw), 0.0f, std::cos(s.playerYaw));
-            glm::vec3 strikePos = s.playerPos + fwd * 0.90f;
+            glm::vec3 side(std::cos(s.playerYaw), 0.0f, -std::sin(s.playerYaw));
+            glm::vec3 scoopPos = s.playerPos + fwd * 0.85f + glm::vec3(0, 0.14f, 0);
+
             if (s.animItem == ItemType::Spade || s.animItem == ItemType::Pickaxe) {
-                spawnBurst(s, strikePos + glm::vec3(0, 0.12f, 0),
-                    glm::vec4(0.52f, 0.42f, 0.30f, 0.82f), 10, 2, 1.7f);
+                for (int k = 0; k < 14; ++k) {
+                    if (s.particles.size() >= MAX_PARTICLES) break;
+                    Particle clod{};
+                    clod.pos = scoopPos + glm::vec3((randFloat(s) - 0.5f) * 0.3f, 0.05f, (randFloat(s) - 0.5f) * 0.3f);
+                    // Flick dirt gracefully up and sideways out of the hole!
+                    clod.vel = side * (1.2f + randFloat(s) * 1.4f) - fwd * (0.4f + randFloat(s) * 0.7f) + glm::vec3(0, 2.0f + randFloat(s) * 1.5f, 0);
+                    clod.color = glm::vec4(0.36f + randFloat(s) * 0.12f, 0.27f + randFloat(s) * 0.08f, 0.17f, 0.92f);
+                    clod.size = 0.095f + randFloat(s) * 0.045f;
+                    clod.life = 0.0f;
+                    clod.maxLife = 0.48f + randFloat(s) * 0.22f;
+                    clod.kind = 2;
+                    s.particles.push_back(clod);
+                }
+            }
+
+            // Apply progressive digging hit cleanly on impact moment!
+            if (s.digTargetPropIdx >= 0) {
+                RoomData& r = s.world.getRoomMut(s.currentRoom);
+                if (s.digTargetPropIdx < static_cast<int>(r.props.size())) {
+                    PropInstance& pr = r.props[s.digTargetPropIdx];
+                    if (pr.type == PropType::GraveMound && pr.isMarkedGrave && !pr.dug) {
+                        pr.digProgress = std::min(1.0f, pr.digProgress + 0.34f);
+                        s.cameraShakeTimer = 0.09f;
+                        s.cameraShakeAmp = 0.09f;
+                        if (pr.digProgress >= 0.99f) {
+                            pr.dug = true;
+                            pr.digProgress = 1.0f;
+                            spawnBurst(s, pr.pos + glm::vec3(0, 0.25f, 0), glm::vec4(1.0f, 0.86f, 0.34f, 0.95f), 24, 3, 2.2f);
+                            if (pr.graveLoot != ItemType::None) {
+                                addItem(s, pr.graveLoot);
+                                if (isOrganItem(pr.graveLoot)) {
+                                    pushToast(s, std::string("Unearthed Organ: ") + itemName(pr.graveLoot) +
+                                        " (" + std::to_string(organCount(s)) + "/5)!");
+                                } else {
+                                    pushToast(s, std::string("Unearthed ") + itemName(pr.graveLoot) + "!");
+                                }
+                            } else {
+                                pushToast(s, "Nothing buried here...");
+                            }
+                            s.bpm = std::min(BPM_FATAL - 5.0f, s.bpm + 6.0f);
+                            updateObjective(s);
+                        } else {
+                            int step = static_cast<int>(std::round(pr.digProgress * 3.0f));
+                            pushToast(s, "Scooped soil! (" + std::to_string(step) + "/3) Press [E] again!", 1.6f);
+                        }
+                    }
+                }
+                s.digTargetPropIdx = -1;
             }
         }
 
         if (s.playerAnimTimer <= 0.0f) {
             s.bashTargetIdx = -1;
+            s.digTargetPropIdx = -1;
             s.playerAnim = s.playerMoving ? PlayerAnim::Walk : PlayerAnim::Idle;
         }
     } else {
@@ -406,21 +507,18 @@ void GameLogic::updatePrompt(GameState& s) {
     const RoomData& r = s.world.getRoom(s.currentRoom);
     const glm::vec3 pp = s.playerPos;
 
-    // 1. Enemy bash hint takes priority!
     if (!s.inSanctuary) {
         for (const auto& e : s.enemies) {
             if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(e.pos.x, e.pos.z)) < 2.65f) {
                 ItemType held = activeHeldItem(s);
-                if (held == ItemType::Spade || held == ItemType::Pickaxe)
-                    s.actionPrompt = std::string("[E] BASH HEAD with ") + itemName(held) + "!";
-                else
-                    s.actionPrompt = "[E] Repel enemy!";
+                s.actionPrompt = (held == ItemType::Spade || held == ItemType::Pickaxe)
+                    ? (std::string("[E] BASH HEAD with ") + itemName(held) + "!")
+                    : "[E] Repel enemy!";
                 return;
             }
         }
     }
 
-    // 2. Doors
     for (int d = 0; d < 4; ++d) {
         const DoorInfo& di = r.doors[d];
         if (di.state == DoorState::Locked || di.state == DoorState::Cracked) {
@@ -430,17 +528,22 @@ void GameLogic::updatePrompt(GameState& s) {
                     ItemType needed = keyColorToItem(di.lockColor);
                     s.actionPrompt = hasItem(s, needed)
                         ? (std::string("[E] Unlock with ") + itemName(needed))
-                        : (std::string("Locked — find ") + itemName(needed));
+                        : (std::string("Locked - find ") + itemName(needed));
                 } else {
-                    s.actionPrompt = s.hasPickaxe ? "[E] Smash cracked wall (Pickaxe)" : "Cracked wall — find Iron Pickaxe";
+                    s.actionPrompt = s.hasPickaxe ? "[E] Smash cracked wall (Pickaxe)" : "Cracked wall - find Iron Pickaxe";
                 }
                 return;
             }
         }
     }
 
-    // 3. Graves (marked vs empty stone grave feedback!)
     for (const auto& pr : r.props) {
+        if (pr.type == PropType::Ditch && s.playerGrounded) {
+            if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(pr.pos.x, pr.pos.z)) < 2.15f) {
+                s.actionPrompt = "[SPACE] Jump over pit / open grave!";
+                return;
+            }
+        }
         if (pr.type == PropType::GraveMound && !pr.dug) {
             if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(pr.pos.x, pr.pos.z)) < 2.15f) {
                 if (pr.isMarkedGrave) {
@@ -448,10 +551,10 @@ void GameLogic::updatePrompt(GameState& s) {
                         int step = static_cast<int>(std::round(pr.digProgress * 3.0f));
                         s.actionPrompt = "[E] Dig grave (" + std::to_string(step) + "/3)";
                     } else {
-                        s.actionPrompt = "Marked grave — get Gravedigger Spade";
+                        s.actionPrompt = "Marked grave - get Gravedigger Spade";
                     }
                 } else {
-                    s.actionPrompt = "Empty grave (look for golden sparkles!)";
+                    s.actionPrompt = "Empty stone grave (look for golden DIG marker)";
                 }
                 return;
             }
@@ -468,8 +571,8 @@ void GameLogic::updatePrompt(GameState& s) {
         (r.hasFrankieSlab && glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.slabPos.x, r.slabPos.z)) < 2.6f)) {
         int oc = organCount(s);
         s.actionPrompt = (oc == 5 && s.hasFuse)
-            ? "[E] THROW SWITCH — AWAKEN HIM!"
-            : ("Need " + std::to_string(5 - oc) + " more organ(s)" + (s.hasFuse ? "" : " & Tesla Fuse"));
+            ? "[E] THROW SWITCH - AWAKEN HIM!"
+            : ("Need " + std::to_string(5 - oc) + " more organ(s)" + (s.hasFuse ? "" : " & Fuse"));
         return;
     }
 
@@ -481,48 +584,46 @@ void GameLogic::updatePrompt(GameState& s) {
 void GameLogic::updateObjective(GameState& s) {
     int oc = organCount(s);
     if (!s.hasSpade) {
-        s.objectiveText = "GOAL: Grab the Spade here in South Gatehouse Path";
+        s.objectiveText = "GOAL: Grab the Spade here in Gatehouse";
     } else if (!hasItem(s, ItemType::KeyIron) && s.world.getRoom(WorldData::roomId(2, 4)).doors[static_cast<int>(Direction::North)].state == DoorState::Locked) {
-        s.objectiveText = "GOAL: Go East to Tomb Row & dig the sparkling grave [E x3] for Iron Key";
+        s.objectiveText = "GOAL: Go East to Tomb Row - Dig [E x3] for Iron Key";
     } else if (!s.hasLamp) {
-        s.objectiveText = "GOAL: Grab the Storm Lamp in Misty Courtyard (needed for dark Crypts)";
+        s.objectiveText = "GOAL: Grab Storm Lamp (Misty Courtyard)";
     } else if (!s.hasPickaxe) {
-        s.objectiveText = "GOAL: Find the Pickaxe in Old Sexton's Shed (East graveyard)";
+        s.objectiveText = "GOAL: Grab Pickaxe (Old Sexton's Shed)";
     } else if (oc < 5 || !s.hasFuse) {
-        s.objectiveText = "GOAL: Organs " + std::to_string(oc) + "/5" +
-            (s.hasFuse ? " (Fuse OK)" : " + Find Tesla Fuse (Dynamo Workshop)") +
-            " — Go North into Castle!";
+        s.objectiveText = "GOAL: Organs " + std::to_string(oc) + "/5 | " +
+            (s.hasFuse ? "Fuse OK" : "Find Fuse (Dynamo)") + " - Go North!";
     } else {
-        s.objectiveText = "GOAL: Reach Upper Tower Lab (top-right on map) & throw Switch [E]!";
+        s.objectiveText = "GOAL: Tower Lab (top-right) - Pull Switch [E]!";
     }
 }
 
 void GameLogic::handleInteract(GameState& s) {
+    if (s.playerAnimTimer > s.playerAnimDuration * 0.45f) return; // avoid jittery double-cancel mid-swing
+
     RoomData& r = s.world.getRoomMut(s.currentRoom);
     const glm::vec3 pp = s.playerPos;
     ItemType held = activeHeldItem(s);
 
-    // 1. PRIORITY: If an enemy is nearby, TURN & BASH OVERHEAD right at their head!
+    // 1. Enemy nearby -> TURN & BASH HEAD!
     if (!s.inSanctuary) {
         int bestIdx = -1;
         float bestDist = 2.65f;
         for (size_t i = 0; i < s.enemies.size(); ++i) {
             float d = glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(s.enemies[i].pos.x, s.enemies[i].pos.z));
-            if (d < bestDist) {
-                bestDist = d;
-                bestIdx = static_cast<int>(i);
-            }
+            if (d < bestDist) { bestDist = d; bestIdx = static_cast<int>(i); }
         }
         if (bestIdx >= 0) {
             glm::vec3 toE = s.enemies[bestIdx].pos - pp;
             s.playerYaw = std::atan2(toE.x, toE.z);
             s.bashTargetIdx = bestIdx;
-            startAnim(s, PlayerAnim::Bash, 0.40f, held);
+            startAnim(s, PlayerAnim::Bash, 0.52f, held);
             return;
         }
     }
 
-    // 2. Doors (unlock matching color or break cracked wall)
+    // 2. Doors
     for (int d = 0; d < 4; ++d) {
         DoorInfo& di = r.doors[d];
         glm::vec3 dp = WorldData::doorPosition(static_cast<Direction>(d));
@@ -531,7 +632,7 @@ void GameLogic::handleInteract(GameState& s) {
         if (di.state == DoorState::Locked) {
             ItemType needed = keyColorToItem(di.lockColor);
             if (hasItem(s, needed)) {
-                startAnim(s, PlayerAnim::Unlock, 0.45f, needed);
+                startAnim(s, PlayerAnim::Unlock, 0.48f, needed);
                 consumeItem(s, needed);
                 di.state = DoorState::Open;
                 if (di.targetRoom >= 0) {
@@ -542,14 +643,14 @@ void GameLogic::handleInteract(GameState& s) {
                 updateObjective(s);
                 return;
             } else {
-                startAnim(s, PlayerAnim::Unlock, 0.30f, held);
+                startAnim(s, PlayerAnim::Unlock, 0.34f, held);
                 pushToast(s, std::string("Locked! Requires ") + itemName(needed));
                 return;
             }
         }
         if (di.state == DoorState::Cracked) {
             if (s.hasPickaxe) {
-                startAnim(s, PlayerAnim::Swing, 0.46f, ItemType::Pickaxe);
+                startAnim(s, PlayerAnim::Bash, 0.52f, ItemType::Pickaxe);
                 di.state = DoorState::Open;
                 if (di.targetRoom >= 0) {
                     s.world.getRoomMut(di.targetRoom).doors[static_cast<int>(oppositeDir(static_cast<Direction>(d)))].state = DoorState::Open;
@@ -561,56 +662,31 @@ void GameLogic::handleInteract(GameState& s) {
                 spawnBurst(s, dp + glm::vec3(0, 1.0f, 0), glm::vec4(0.55f, 0.52f, 0.48f, 0.85f), 28, 2, 2.8f);
                 return;
             } else {
-                startAnim(s, PlayerAnim::Swing, 0.36f, held);
+                startAnim(s, PlayerAnim::Swing, 0.46f, held);
                 pushToast(s, "This stone wall is cracked. Find the Iron Pickaxe!");
                 return;
             }
         }
     }
 
-    // 3. Progressive 3-hit digging on marked graves!
-    for (auto& pr : r.props) {
+    // 3. Progressive 3-scoop digging (soil flicks on mid-swing impact!)
+    for (size_t i = 0; i < r.props.size(); ++i) {
+        const PropInstance& pr = r.props[i];
         if (pr.type == PropType::GraveMound && !pr.dug) {
             if (glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(pr.pos.x, pr.pos.z)) < 2.25f) {
                 glm::vec3 toG = pr.pos - pp;
                 s.playerYaw = std::atan2(toG.x, toG.z);
-
                 if (!pr.isMarkedGrave) {
-                    startAnim(s, PlayerAnim::Swing, 0.38f, held);
-                    pushToast(s, "Just solid stone here — look for the sparkling grave!", 2.2f);
+                    startAnim(s, PlayerAnim::Swing, 0.50f, held);
+                    pushToast(s, "Solid stone here - look for golden DIG marker!", 2.2f);
                     return;
                 }
                 if (s.hasSpade) {
-                    startAnim(s, PlayerAnim::Swing, 0.40f, ItemType::Spade);
-                    pr.digProgress = std::min(1.0f, pr.digProgress + 0.34f);
-                    s.cameraShakeTimer = 0.08f;
-                    s.cameraShakeAmp = 0.10f;
-                    spawnBurst(s, pr.pos + glm::vec3(0, 0.18f, 0), glm::vec4(0.45f, 0.34f, 0.22f, 0.92f), 20, 2, 2.2f);
-
-                    if (pr.digProgress >= 0.99f) {
-                        pr.dug = true;
-                        pr.digProgress = 1.0f;
-                        spawnBurst(s, pr.pos + glm::vec3(0, 0.25f, 0), glm::vec4(1.0f, 0.85f, 0.35f, 0.95f), 22, 3, 2.2f);
-                        if (pr.graveLoot != ItemType::None) {
-                            addItem(s, pr.graveLoot);
-                            if (isOrganItem(pr.graveLoot)) {
-                                pushToast(s, std::string("Unearthed Organ: ") + itemName(pr.graveLoot) +
-                                    " (" + std::to_string(organCount(s)) + "/5)!");
-                            } else {
-                                pushToast(s, std::string("Unearthed ") + itemName(pr.graveLoot) + "!");
-                            }
-                        } else {
-                            pushToast(s, "Nothing buried here...");
-                        }
-                        s.bpm = std::min(BPM_FATAL - 5.0f, s.bpm + 6.0f);
-                        updateObjective(s);
-                    } else {
-                        int step = static_cast<int>(std::round(pr.digProgress * 3.0f));
-                        pushToast(s, "Digging... (" + std::to_string(step) + "/3) Press [E] again!", 1.6f);
-                    }
+                    s.digTargetPropIdx = static_cast<int>(i);
+                    startAnim(s, PlayerAnim::Swing, 0.56f, ItemType::Spade);
                     return;
                 } else {
-                    startAnim(s, PlayerAnim::Pickup, 0.35f, ItemType::None);
+                    startAnim(s, PlayerAnim::Pickup, 0.38f, ItemType::None);
                     pushToast(s, "Freshly turned soil! Grab the Gravedigger Spade first.");
                     return;
                 }
@@ -621,7 +697,7 @@ void GameLogic::handleInteract(GameState& s) {
     // 4. Prisoner
     if (r.prisoner.present && !r.prisoner.freed &&
         glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.prisoner.pos.x, r.prisoner.pos.z)) < 2.6f) {
-        startAnim(s, PlayerAnim::Unlock, 0.42f, held);
+        startAnim(s, PlayerAnim::Unlock, 0.44f, held);
         r.prisoner.freed = true;
         s.prisonersFreed++;
         addItem(s, r.prisoner.rewardItem);
@@ -633,7 +709,7 @@ void GameLogic::handleInteract(GameState& s) {
     // 5. Final Revival in Tower Lab
     if ((r.hasSwitchConsole && glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.switchPos.x, r.switchPos.z)) < 2.4f) ||
         (r.hasFrankieSlab && glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(r.slabPos.x, r.slabPos.z)) < 2.6f)) {
-        startAnim(s, PlayerAnim::Unlock, 0.45f, ItemType::Fuse);
+        startAnim(s, PlayerAnim::Unlock, 0.48f, ItemType::Fuse);
         if (organCount(s) == 5 && s.hasFuse) {
             s.phase = GamePhase::Victory;
             s.victoryTimer = 0.0f;
@@ -649,7 +725,7 @@ void GameLogic::handleInteract(GameState& s) {
 
     // 6. Drink Elixir
     if (held == ItemType::Elixir) {
-        startAnim(s, PlayerAnim::Drink, 0.50f, ItemType::Elixir);
+        startAnim(s, PlayerAnim::Drink, 0.52f, ItemType::Elixir);
         consumeItem(s, ItemType::Elixir);
         s.bpm = std::max(BPM_BASE, s.bpm - 75.0f);
         spawnBurst(s, pp + glm::vec3(0, 1.2f, 0), glm::vec4(0.32f, 0.98f, 0.85f, 0.9f), 14, 3, 1.5f);
@@ -657,11 +733,11 @@ void GameLogic::handleInteract(GameState& s) {
         return;
     }
 
-    // 7. Always swing / use held item even on empty air!
+    // 7. Always swing / use held item!
     if (itemToKeyColor(held) != KeyColor::None) {
-        startAnim(s, PlayerAnim::Unlock, 0.36f, held);
+        startAnim(s, PlayerAnim::Unlock, 0.40f, held);
     } else {
-        startAnim(s, PlayerAnim::Swing, 0.38f, held);
+        startAnim(s, PlayerAnim::Swing, 0.52f, held);
     }
 }
 
@@ -671,9 +747,7 @@ void GameLogic::updateEnemies(GameState& s, float dt) {
     bool enemyNear = false;
 
     for (auto& e : s.enemies) {
-        if (e.hitReactTimer > 0.0f) {
-            e.hitReactTimer = std::max(0.0f, e.hitReactTimer - dt);
-        }
+        if (e.hitReactTimer > 0.0f) e.hitReactTimer = std::max(0.0f, e.hitReactTimer - dt);
         if (e.stunTimer > 0.0f) {
             e.stunTimer = std::max(0.0f, e.stunTimer - dt);
             continue;
@@ -686,7 +760,6 @@ void GameLogic::updateEnemies(GameState& s, float dt) {
         float dist = glm::length(toPlayer);
 
         if (!calmSafe && dist < 3.6f) enemyNear = true;
-
         if (!calmSafe && dist < 4.2f) {
             float stress = (1.0f - dist / 4.2f) * (e.type == EnemyType::Ghoul ? 11.0f : 7.5f);
             s.bpm += stress * dt;
@@ -694,29 +767,17 @@ void GameLogic::updateEnemies(GameState& s, float dt) {
 
         if (e.type == EnemyType::Ghost) {
             glm::vec3 target = (dist < 4.5f && !calmSafe) ? s.playerPos : (e.goingToB ? e.patrolB : e.patrolA);
-            glm::vec3 dir = target - e.pos;
-            dir.y = 0.0f;
+            glm::vec3 dir = target - e.pos; dir.y = 0.0f;
             float d = glm::length(dir);
-            if (d > 0.1f) {
-                dir /= d;
-                e.pos += dir * 1.45f * dt;
-                e.yaw = std::atan2(dir.x, dir.z);
-            } else if (dist >= 4.5f) {
-                e.goingToB = !e.goingToB;
-            }
+            if (d > 0.1f) { dir /= d; e.pos += dir * 1.45f * dt; e.yaw = std::atan2(dir.x, dir.z); }
+            else if (dist >= 4.5f) e.goingToB = !e.goingToB;
             e.pos.y = 0.28f + 0.16f * std::sin(e.animPhase);
         } else if (e.type == EnemyType::Skeleton) {
             glm::vec3 target = e.goingToB ? e.patrolB : e.patrolA;
-            glm::vec3 dir = target - e.pos;
-            dir.y = 0.0f;
+            glm::vec3 dir = target - e.pos; dir.y = 0.0f;
             float d = glm::length(dir);
-            if (d > 0.15f) {
-                dir /= d;
-                e.pos += dir * 1.9f * dt;
-                e.yaw = std::atan2(dir.x, dir.z);
-            } else {
-                e.goingToB = !e.goingToB;
-            }
+            if (d > 0.15f) { dir /= d; e.pos += dir * 1.9f * dt; e.yaw = std::atan2(dir.x, dir.z); }
+            else e.goingToB = !e.goingToB;
             e.pos.y = 0.0f;
         } else {
             float sight = (r.dark && !s.hasLamp) ? 4.0f : 6.2f;
@@ -729,17 +790,17 @@ void GameLogic::updateEnemies(GameState& s, float dt) {
                 e.alert = false;
             }
             e.pos.y = 0.0f;
-            resolveCollisions(s, e.pos, 0.38f);
+            resolveCollisions(s, e.pos, 0.38f, false);
         }
 
-        if (!calmSafe && dist < 0.88f && s.invulnTimer <= 0.0f && e.attackCooldown <= 0.0f) {
+        if (!calmSafe && s.playerJumpY < 0.45f && dist < 0.88f && s.invulnTimer <= 0.0f && e.attackCooldown <= 0.0f) {
             float spike = (e.type == EnemyType::Ghoul) ? 34.0f : (e.type == EnemyType::Skeleton ? 26.0f : 22.0f);
             s.bpm += spike;
             s.invulnTimer = 1.15f;
             e.attackCooldown = 1.4f;
             glm::vec3 push = (dist > 0.01f) ? (toPlayer / dist) : glm::vec3(0, 0, 1);
             s.playerPos += push * 0.95f;
-            resolveCollisions(s, s.playerPos, 0.36f);
+            resolveCollisions(s, s.playerPos, 0.36f, false);
             s.cameraShakeTimer = 0.16f;
             s.cameraShakeAmp = 0.24f;
             pushToast(s, e.type == EnemyType::Ghost ? "Spectral chill! Press [E] to bash!" : "Frightened! Press [E] to bash!");
@@ -753,27 +814,16 @@ void GameLogic::updateHeartbeat(GameState& s, float dt) {
     s.inSanctuary = r.hasSanctuary &&
         glm::distance(glm::vec2(s.playerPos.x, s.playerPos.z), glm::vec2(r.sanctuaryPos.x, r.sanctuaryPos.z)) < 2.25f;
 
-    if (s.inSanctuary) {
-        s.bpm = std::max(BPM_BASE, s.bpm - 28.0f * dt);
-    } else if (r.dark && !s.hasLamp) {
-        s.bpm += 2.6f * dt;
-    } else {
-        s.bpm = std::max(BPM_BASE, s.bpm - 1.4f * dt);
-    }
+    if (s.inSanctuary) s.bpm = std::max(BPM_BASE, s.bpm - 28.0f * dt);
+    else if (r.dark && !s.hasLamp) s.bpm += 2.6f * dt;
+    else s.bpm = std::max(BPM_BASE, s.bpm - 1.4f * dt);
 
     if (s.bpm >= BPM_FATAL) {
-        s.bpm = BPM_FATAL;
-        s.phase = GamePhase::GameOver;
-        s.gameOverFade = 0.0f;
-        return;
+        s.bpm = BPM_FATAL; s.phase = GamePhase::GameOver; s.gameOverFade = 0.0f; return;
     }
 
-    float beatsPerSec = s.bpm / 60.0f;
-    s.ecgPhase += beatsPerSec * dt;
-    if (s.ecgPhase >= 1.0f) {
-        s.ecgPhase -= std::floor(s.ecgPhase);
-        s.heartbeatPulse = 1.0f;
-    }
+    s.ecgPhase += (s.bpm / 60.0f) * dt;
+    if (s.ecgPhase >= 1.0f) { s.ecgPhase -= std::floor(s.ecgPhase); s.heartbeatPulse = 1.0f; }
     s.heartbeatPulse = std::max(0.0f, s.heartbeatPulse - dt * 4.2f);
 
     s.ecgSampleAccum += dt;
@@ -781,23 +831,17 @@ void GameLogic::updateHeartbeat(GameState& s, float dt) {
     while (s.ecgSampleAccum >= sampleStep) {
         s.ecgSampleAccum -= sampleStep;
         float t = s.ecgPhase;
-        auto gauss = [](float x, float c, float w) {
-            float d = (x - c) / w;
-            return std::exp(-d * d);
-        };
-        float y =  0.16f * gauss(t, 0.16f, 0.045f)
-                + -0.18f * gauss(t, 0.28f, 0.015f)
-                +  1.00f * gauss(t, 0.31f, 0.016f)
-                + -0.32f * gauss(t, 0.35f, 0.016f)
-                +  0.26f * gauss(t, 0.56f, 0.065f);
+        auto gauss = [](float x, float c, float w) { float d = (x - c) / w; return std::exp(-d * d); };
+        float y = 0.16f * gauss(t, 0.16f, 0.045f) - 0.18f * gauss(t, 0.28f, 0.015f)
+                + 1.00f * gauss(t, 0.31f, 0.016f) - 0.32f * gauss(t, 0.35f, 0.016f)
+                + 0.26f * gauss(t, 0.56f, 0.065f);
         s.ecgHistory[s.ecgWriteIdx] = y;
         s.ecgWriteIdx = (s.ecgWriteIdx + 1) % s.ecgHistory.size();
     }
 }
 
 void GameLogic::addLightningBolt(GameState& s, glm::vec3 a, glm::vec3 b, glm::vec4 color, int segments, float jitter) {
-    glm::vec3 prev = a;
-    glm::vec3 diff = b - a;
+    glm::vec3 prev = a, diff = b - a;
     glm::vec3 perp = glm::normalize(glm::cross(diff, glm::vec3(0, 0, 1)));
     if (glm::length(perp) < 0.01f) perp = glm::vec3(1, 0, 0);
 
@@ -833,132 +877,89 @@ void GameLogic::updateStormAndVFX(GameState& s, float dt) {
         if (pr.type == PropType::TeslaCoil) coilTops.push_back(pr.pos + glm::vec3(0.0f, 2.88f * pr.scale.y, 0.0f));
     }
     for (size_t i = 0; i < coilTops.size(); ++i) {
-        if (i + 1 < coilTops.size() && (randFloat(s) > 0.35f || s.phase == GamePhase::Victory)) {
+        if (i + 1 < coilTops.size() && (randFloat(s) > 0.35f || s.phase == GamePhase::Victory))
             addLightningBolt(s, coilTops[i], coilTops[i + 1], glm::vec4(0.68f, 0.56f, 1.0f, 0.95f), 10, 0.55f);
-        }
-        if (r.hasFrankieSlab && s.phase == GamePhase::Victory) {
+        if (r.hasFrankieSlab && s.phase == GamePhase::Victory)
             addLightningBolt(s, coilTops[i], r.slabPos + glm::vec3(0.0f, 1.25f, 0.0f), glm::vec4(0.55f, 0.85f, 1.0f, 1.0f), 12, 0.45f);
-        }
     }
-    if (s.phase == GamePhase::Victory && r.hasFrankieSlab) {
+    if (s.phase == GamePhase::Victory && r.hasFrankieSlab)
         addLightningBolt(s, r.slabPos + glm::vec3(0.0f, 8.5f, 0.0f), r.slabPos + glm::vec3(0.0f, 1.3f, 0.0f), glm::vec4(0.88f, 0.92f, 1.0f, 1.0f), 16, 0.65f);
-    }
 
-    auto spawn = [&](Particle p) {
-        if (s.particles.size() < MAX_PARTICLES) s.particles.push_back(p);
-    };
+    auto spawn = [&](Particle p) { if (s.particles.size() < MAX_PARTICLES) s.particles.push_back(p); };
 
     for (size_t i = 0; i < s.particles.size(); ) {
         Particle& p = s.particles[i];
         p.life += dt;
+        // Soil clods arc downward with gravity!
+        if (p.kind == 2 && p.maxLife < 0.85f) p.vel.y -= 9.8f * dt;
         p.pos += p.vel * dt;
 
         if (p.kind == 0 && p.pos.y < 0.0f) {
             if (randFloat(s) < 0.14f) {
-                Particle sp{};
-                sp.pos = glm::vec3(p.pos.x, 0.025f, p.pos.z);
-                sp.vel = glm::vec3(0.0f);
-                sp.color = glm::vec4(0.55f, 0.66f, 0.92f, 0.28f);
-                sp.size = 0.05f;
-                sp.life = 0.0f;
-                sp.maxLife = 0.36f;
-                sp.kind = 5;
-                spawn(sp);
+                Particle sp{}; sp.pos = glm::vec3(p.pos.x, 0.025f, p.pos.z);
+                sp.color = glm::vec4(0.55f, 0.66f, 0.92f, 0.28f); sp.size = 0.05f;
+                sp.maxLife = 0.36f; sp.kind = 5; spawn(sp);
             }
             p.pos.y = 6.5f + randFloat(s) * 1.5f;
             p.pos.x = ROOM_MIN_X + randFloat(s) * ROOM_W;
             p.pos.z = ROOM_MIN_Z + randFloat(s) * ROOM_D;
-            p.life = 0.0f;
-            ++i;
-            continue;
+            p.life = 0.0f; ++i; continue;
         }
         if (p.kind == 5) p.size = 0.05f + (p.life / p.maxLife) * 0.28f;
         if (p.kind == 6) p.size += dt * 0.22f;
-        if (p.life >= p.maxLife) {
-            s.particles[i] = s.particles.back();
-            s.particles.pop_back();
-            continue;
-        }
+        if (p.life >= p.maxLife) { s.particles[i] = s.particles.back(); s.particles.pop_back(); continue; }
         ++i;
     }
 
     for (const auto& pr : r.props) {
-        // Richer golden sparkles over marked diggable graves!
         if (pr.type == PropType::GraveMound && pr.isMarkedGrave && !pr.dug && randFloat(s) < dt * 11.0f) {
-            Particle sp{};
-            sp.pos = pr.pos + glm::vec3((randFloat(s) - 0.5f) * 0.85f, 0.14f, (randFloat(s) - 0.5f) * 1.3f);
+            Particle sp{}; sp.pos = pr.pos + glm::vec3((randFloat(s) - 0.5f) * 0.85f, 0.14f, (randFloat(s) - 0.5f) * 1.3f);
             sp.vel = glm::vec3(0.0f, 0.62f + randFloat(s) * 0.52f, 0.0f);
-            sp.color = glm::vec4(1.0f, 0.86f, 0.32f, 0.95f);
-            sp.size = 0.058f;
-            sp.maxLife = 1.05f;
-            sp.kind = 1;
-            spawn(sp);
+            sp.color = glm::vec4(1.0f, 0.86f, 0.32f, 0.95f); sp.size = 0.058f;
+            sp.maxLife = 1.05f; sp.kind = 1; spawn(sp);
         }
         if (pr.type == PropType::Torch || pr.type == PropType::Candelabra || pr.type == PropType::Brazier) {
             float fy = (pr.type == PropType::Torch) ? 0.56f : (pr.type == PropType::Brazier ? 1.28f : 2.08f);
             float fz = (pr.type == PropType::Torch) ? 0.42f : 0.0f;
             float rate = (pr.type == PropType::Brazier) ? 16.0f : 8.0f;
             if (randFloat(s) < dt * rate) {
-                Particle p{};
-                p.pos = pr.pos + glm::vec3((randFloat(s) - 0.5f) * 0.30f, fy, fz + (randFloat(s) - 0.5f) * 0.30f);
+                Particle p{}; p.pos = pr.pos + glm::vec3((randFloat(s) - 0.5f) * 0.30f, fy, fz + (randFloat(s) - 0.5f) * 0.30f);
                 p.vel = glm::vec3((randFloat(s) - 0.5f) * 0.50f, 1.0f + randFloat(s) * 1.1f, (randFloat(s) - 0.5f) * 0.50f);
                 p.color = glm::vec4(1.0f, 0.52f + randFloat(s) * 0.32f, 0.12f, 0.95f);
-                p.size = 0.045f + randFloat(s) * 0.02f;
-                p.maxLife = 0.6f + randFloat(s) * 0.5f;
-                p.kind = 1;
-                spawn(p);
+                p.size = 0.045f + randFloat(s) * 0.02f; p.maxLife = 0.6f + randFloat(s) * 0.5f; p.kind = 1; spawn(p);
             }
             if (randFloat(s) < dt * (pr.type == PropType::Brazier ? 6.0f : 2.5f)) {
-                Particle sm{};
-                sm.pos = pr.pos + glm::vec3((randFloat(s) - 0.5f) * 0.2f, fy + 0.32f, fz + (randFloat(s) - 0.5f) * 0.2f);
+                Particle sm{}; sm.pos = pr.pos + glm::vec3((randFloat(s) - 0.5f) * 0.2f, fy + 0.32f, fz + (randFloat(s) - 0.5f) * 0.2f);
                 sm.vel = glm::vec3((randFloat(s) - 0.5f) * 0.25f, 0.72f + randFloat(s) * 0.32f, (randFloat(s) - 0.5f) * 0.25f);
-                sm.color = glm::vec4(0.10f, 0.09f, 0.11f, 0.22f);
-                sm.size = 0.18f;
-                sm.maxLife = 1.3f + randFloat(s) * 0.6f;
-                sm.kind = 6;
-                spawn(sm);
+                sm.color = glm::vec4(0.10f, 0.09f, 0.11f, 0.22f); sm.size = 0.18f;
+                sm.maxLife = 1.3f + randFloat(s) * 0.6f; sm.kind = 6; spawn(sm);
             }
         }
         if (pr.type == PropType::TeslaCoil && randFloat(s) < dt * (s.phase == GamePhase::Victory ? 24.0f : 10.0f)) {
-            Particle p{};
-            p.pos = pr.pos + glm::vec3(0.0f, 2.85f * pr.scale.y, 0.0f);
+            Particle p{}; p.pos = pr.pos + glm::vec3(0.0f, 2.85f * pr.scale.y, 0.0f);
             p.vel = glm::vec3((randFloat(s) - 0.5f) * 4.2f, (randFloat(s) - 0.2f) * 3.2f, (randFloat(s) - 0.5f) * 4.2f);
-            p.color = glm::vec4(0.65f, 0.52f, 1.0f, 1.0f);
-            p.size = 0.07f;
-            p.maxLife = 0.32f + randFloat(s) * 0.22f;
-            p.kind = 4;
-            spawn(p);
+            p.color = glm::vec4(0.65f, 0.52f, 1.0f, 1.0f); p.size = 0.07f;
+            p.maxLife = 0.32f + randFloat(s) * 0.22f; p.kind = 4; spawn(p);
         }
     }
     if (r.hasSanctuary && randFloat(s) < dt * 14.0f) {
         float a = randFloat(s) * glm::two_pi<float>();
-        Particle p{};
-        p.pos = r.sanctuaryPos + glm::vec3(std::cos(a) * 1.15f, 0.15f + randFloat(s) * 0.4f, std::sin(a) * 1.15f);
+        Particle p{}; p.pos = r.sanctuaryPos + glm::vec3(std::cos(a) * 1.15f, 0.15f + randFloat(s) * 0.4f, std::sin(a) * 1.15f);
         p.vel = glm::vec3(0.0f, 0.62f + randFloat(s) * 0.45f, 0.0f);
-        p.color = glm::vec4(0.45f, 0.95f, 1.0f, 0.8f);
-        p.size = 0.06f;
-        p.maxLife = 1.5f;
-        p.kind = 3;
-        spawn(p);
+        p.color = glm::vec4(0.45f, 0.95f, 1.0f, 0.8f); p.size = 0.06f; p.maxLife = 1.5f; p.kind = 3; spawn(p);
     }
     for (const auto& e : s.enemies) {
         if (e.type == EnemyType::Ghost && randFloat(s) < dt * 8.0f) {
-            Particle p{};
-            p.pos = e.pos + glm::vec3((randFloat(s) - 0.5f) * 0.45f, 0.5f + randFloat(s) * 0.85f, (randFloat(s) - 0.5f) * 0.45f);
+            Particle p{}; p.pos = e.pos + glm::vec3((randFloat(s) - 0.5f) * 0.45f, 0.5f + randFloat(s) * 0.85f, (randFloat(s) - 0.5f) * 0.45f);
             p.vel = glm::vec3((randFloat(s) - 0.5f) * 0.25f, 0.42f, (randFloat(s) - 0.5f) * 0.25f);
-            p.color = glm::vec4(0.28f, 0.88f, 0.72f, 0.62f);
-            p.size = 0.065f;
-            p.maxLife = 0.85f;
-            p.kind = 3;
-            spawn(p);
+            p.color = glm::vec4(0.28f, 0.88f, 0.72f, 0.62f); p.size = 0.065f; p.maxLife = 0.85f; p.kind = 3; spawn(p);
         }
     }
 
     s.particleGPUVerts.clear();
     for (const auto& p : s.particles) {
         float fade = (p.kind == 0) ? 1.0f : (1.0f - p.life / p.maxLife);
-        glm::vec4 col = p.color;
-        col.a *= fade;
+        glm::vec4 col = p.color; col.a *= fade;
         s.particleGPUVerts.push_back({ p.pos, p.size, col, p.kind, 0.0f, 0.0f, 0.0f });
     }
 }
@@ -972,6 +973,8 @@ void GameLogic::update(GameState& s, const InputState& in, float dt) {
     if (s.invulnTimer > 0.0f) s.invulnTimer = std::max(0.0f, s.invulnTimer - dt);
     if (s.cameraShakeTimer > 0.0f) s.cameraShakeTimer = std::max(0.0f, s.cameraShakeTimer - dt);
     if (s.bonkTimer > 0.0f) s.bonkTimer = std::max(0.0f, s.bonkTimer - dt);
+    if (s.slashTimer > 0.0f) s.slashTimer = std::max(0.0f, s.slashTimer - dt);
+    if (s.landSquashTimer > 0.0f) s.landSquashTimer = std::max(0.0f, s.landSquashTimer - dt);
 
     if (s.transitionState == 1) {
         s.roomTransitionFade = std::min(1.0f, s.roomTransitionFade + dt * 7.5f);
@@ -991,9 +994,7 @@ void GameLogic::update(GameState& s, const InputState& in, float dt) {
         s.roomTransitionFade = std::max(0.0f, s.roomTransitionFade - dt * 4.2f);
         s.roomSlideOffset *= std::max(0.0f, 1.0f - dt * 9.5f);
         if (s.roomTransitionFade <= 0.005f) {
-            s.roomTransitionFade = 0.0f;
-            s.roomSlideOffset = glm::vec2(0.0f);
-            s.transitionState = 0;
+            s.roomTransitionFade = 0.0f; s.roomSlideOffset = glm::vec2(0.0f); s.transitionState = 0;
         }
     }
 
@@ -1001,36 +1002,18 @@ void GameLogic::update(GameState& s, const InputState& in, float dt) {
         updateStormAndVFX(s, dt);
         if (in.startPressed || in.interactPressed) {
             s.phase = GamePhase::Playing;
-            pushToast(s, "Walk onto items to pick up. Press E to dig (3x) or bash enemies!");
+            pushToast(s, "WASD: Move | E: Dig/Bash | SPACE: Jump over pits!");
         }
         return;
     }
 
     if (in.restartPressed && (s.phase == GamePhase::GameOver || s.phase == GamePhase::Victory || s.phase == GamePhase::Paused)) {
-        restart(s);
-        return;
+        restart(s); return;
     }
-
-    if (s.phase == GamePhase::Playing && in.pausePressed) {
-        s.phase = GamePhase::Paused;
-        return;
-    }
-    if (s.phase == GamePhase::Paused) {
-        if (in.pausePressed || in.startPressed) s.phase = GamePhase::Playing;
-        return;
-    }
-
-    if (s.phase == GamePhase::GameOver) {
-        s.gameOverFade = std::min(1.0f, s.gameOverFade + dt * 1.4f);
-        updateStormAndVFX(s, dt);
-        return;
-    }
-
-    if (s.phase == GamePhase::Victory) {
-        s.victoryTimer += dt;
-        updateStormAndVFX(s, dt);
-        return;
-    }
+    if (s.phase == GamePhase::Playing && in.pausePressed) { s.phase = GamePhase::Paused; return; }
+    if (s.phase == GamePhase::Paused) { if (in.pausePressed || in.startPressed) s.phase = GamePhase::Playing; return; }
+    if (s.phase == GamePhase::GameOver) { s.gameOverFade = std::min(1.0f, s.gameOverFade + dt * 1.4f); updateStormAndVFX(s, dt); return; }
+    if (s.phase == GamePhase::Victory) { s.victoryTimer += dt; updateStormAndVFX(s, dt); return; }
 
     if (in.cyclePressed && !s.inventory.empty()) {
         s.selectedSlot = (s.selectedSlot + 1) % static_cast<int>(s.inventory.size());
@@ -1038,9 +1021,7 @@ void GameLogic::update(GameState& s, const InputState& in, float dt) {
 
     updateMovement(s, in, dt);
     updateAutoPickup(s);
-    if (in.interactPressed) {
-        handleInteract(s);
-    }
+    if (in.interactPressed) handleInteract(s);
     updateActionAnim(s, dt);
     updatePrompt(s);
     updateEnemies(s, dt);
