@@ -353,7 +353,7 @@ void WorldData::populateRoomAtmosphere() {
         } else if (r.zone == ZoneType::Crypt) {
             r.props.push_back({ PropType::Pillar, {-px,0,pz}, 0, {0.95f,1,0.95f}, true, 0.48f });
             r.props.push_back({ PropType::Sarcophagus, {(i % 2 == 0 ? px - 0.3f : -px + 0.3f),0,pz + 0.6f}, 0, {0.88f,0.88f,0.88f}, true, 0.88f });
-            r.props.push_back({ PropType::ChainHang, {{-2.2f, 0, r.minZ + 1.1f});
+            r.props.push_back({ PropType::ChainHang, {-2.2f, 0, r.minZ + 1.1f}});
             r.props.push_back({ PropType::SkullPile, {-px + 0.3f,0,r.maxZ - 1.6f}, 0.3f, {1,1,1}, false, 0 });
             r.props.push_back({ PropType::Torch, {-std::min(2.8f, px * 0.7f),1.9f,r.minZ + 0.36f}, 0, {0.95f,0.95f,0.95f}, false, 0 });
             r.lights.push_back({ {-std::min(2.8f, px * 0.7f),2.4f,r.minZ + 0.85f}, {0.28f,0.72f,0.62f}, 2.1f, 6.5f, 1.8f });
