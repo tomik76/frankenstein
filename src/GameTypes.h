@@ -43,209 +43,62 @@ constexpr uint32_t BLOOM_MIP_COUNT = 5;
 constexpr float BPM_BASE = 70.0f;
 constexpr float BPM_FATAL = 200.0f;
 
-enum class Direction : uint8_t {
-    North = 0,
-    East  = 1,
-    South = 2,
-    West  = 3
-};
-
-enum class ZoneType : uint8_t {
-    Graveyard = 0,
-    Castle    = 1,
-    Crypt     = 2,
-    Sanctuary = 3,
-    TowerLab  = 4
-};
-
-enum class DoorState : uint8_t {
-    Solid   = 0,
-    Open    = 1,
-    Locked  = 2,
-    Cracked = 3
-};
+enum class Direction : uint8_t { North = 0, East = 1, South = 2, West = 3 };
+enum class ZoneType : uint8_t { Graveyard = 0, Castle = 1, Crypt = 2, Sanctuary = 3, TowerLab = 4 };
+enum class RoomShape : uint8_t { Standard = 0, TunnelH = 1, TunnelV = 2, CircularTower = 3 };
+enum class DoorState : uint8_t { Solid = 0, Open = 1, Locked = 2, Cracked = 3 };
 
 enum class KeyColor : uint8_t {
-    None     = 0,
-    Iron     = 1,
-    Amber    = 2,
-    Emerald  = 3,
-    Sapphire = 4,
-    Ruby     = 5,
-    Amethyst = 6,
-    Gold     = 7,
-    Count    = 8
+    None = 0, Iron, Amber, Emerald, Sapphire, Ruby, Amethyst, Gold, Count
 };
 
 enum class ItemType : uint8_t {
     None = 0,
-    KeyIron,
-    KeyAmber,
-    KeyEmerald,
-    KeySapphire,
-    KeyRuby,
-    KeyAmethyst,
-    KeyGold,
-    Spade,
-    Pickaxe,
-    Lamp,
-    Elixir,
-    Fuse,
-    OrganHeart,
-    OrganBrain,
-    OrganLungs,
-    OrganKidneys,
-    OrganLiver,
+    KeyIron, KeyAmber, KeyEmerald, KeySapphire, KeyRuby, KeyAmethyst, KeyGold,
+    Spade, Pickaxe, Lamp, Elixir, Fuse,
+    OrganHeart, OrganBrain, OrganLungs, OrganKidneys, OrganLiver,
     Count
 };
 
-enum class OrganType : uint8_t {
-    Heart   = 0,
-    Brain   = 1,
-    Lungs   = 2,
-    Kidneys = 3,
-    Liver   = 4,
-    Count   = 5
-};
-
-enum class EnemyType : uint8_t {
-    Ghost    = 0,
-    Skeleton = 1,
-    Ghoul    = 2
-};
+enum class OrganType : uint8_t { Heart = 0, Brain, Lungs, Kidneys, Liver, Count };
+enum class EnemyType : uint8_t { Ghost = 0, Skeleton, Ghoul };
 
 enum class PropType : uint8_t {
-    Gravestone,
-    GraveMound,
-    DeadTree,
-    Pillar,
-    Buttress,
-    Candelabra,
-    Torch,
-    Crate,
-    TeslaCoil,
-    OperatingSlab,
-    SanctuaryArch,
-    PrisonCell,
-    SwitchConsole,
-    Puddle,
-    IronGate,
-    Moonbeam,
-    Brazier,
-    Sarcophagus,
-    Rubble,
-    SkullPile,
-    Bookshelf,
-    ChainHang,
-    CrossBroken,
-    Ditch,     // Sunken open grave / trench to jump over [Space]!
-    WallMoss,  // Overgrown moss & ivy draped down damp brick walls!
-    FloorMoss  // Creeping moss patch on flagstones & corners!
+    Gravestone, GraveMound, DeadTree, Pillar, Buttress, Candelabra, Torch,
+    Crate, TeslaCoil, OperatingSlab, SanctuaryArch, PrisonCell, SwitchConsole,
+    Puddle, IronGate, Moonbeam, Brazier, Sarcophagus, Rubble, SkullPile,
+    Bookshelf, ChainHang, CrossBroken, Ditch, WallMoss, FloorMoss,
+    CrumblePillar, // Shaking stone pillar over abyss!
+    AbyssGap       // Full-width chasm crossing a narrow tunnel!
 };
 
-enum class GamePhase : uint8_t {
-    Title    = 0,
-    Playing  = 1,
-    Paused   = 2,
-    Victory  = 3,
-    GameOver = 4
-};
-
-enum class PlayerAnim : uint8_t {
-    Idle   = 0,
-    Walk   = 1,
-    Swing  = 2,
-    Bash   = 3,
-    Pickup = 4,
-    Unlock = 5,
-    Drink  = 6
-};
-
-enum class QualityLevel : uint8_t {
-    Ultra    = 0,
-    Balanced = 1,
-    Fast     = 2
-};
+enum class GamePhase : uint8_t { Title = 0, Playing, Paused, Victory, GameOver };
+enum class PlayerAnim : uint8_t { Idle = 0, Walk, Swing, Bash, Pickup, Unlock, Drink };
+enum class QualityLevel : uint8_t { Ultra = 0, Balanced = 1, Fast = 2 };
 
 enum TextureLayer : uint32_t {
-    TEX_FLAGSTONE      = 0,
-    TEX_GRAVEYARD_DIRT = 1,
-    TEX_GOTHIC_BRICK   = 2,
-    TEX_WOOD_PLANKS    = 3,
-    TEX_WROUGHT_IRON   = 4,
-    TEX_CRYPT_STONE    = 5,
-    TEX_PLASTER        = 6,
-    TEX_MARBLE         = 7,
-    TEX_BRASS          = 8,
-    TEX_BONE_FLESH     = 9,
-    TEX_FABRIC         = 10,
-    TEX_EMISSIVE_GLASS = 11,
-    TEX_BARK           = 12,
-    TEX_WAX            = 13,
-    TEX_LAYER_COUNT    = 14
+    TEX_FLAGSTONE = 0, TEX_GRAVEYARD_DIRT, TEX_GOTHIC_BRICK, TEX_WOOD_PLANKS,
+    TEX_WROUGHT_IRON, TEX_CRYPT_STONE, TEX_PLASTER, TEX_MARBLE, TEX_BRASS,
+    TEX_BONE_FLESH, TEX_FABRIC, TEX_EMISSIVE_GLASS, TEX_BARK, TEX_WAX,
+    TEX_LAYER_COUNT
 };
 
 enum MeshId : uint32_t {
     MESH_FLOOR_TILE = 0,
-    MESH_WALL_FULL,
-    MESH_WALL_CUTAWAY,
-    MESH_WALL_ARCH,
-    MESH_WALL_CRACKED,
-    MESH_BUTTRESS,
-    MESH_PILLAR,
-    MESH_GRAVESTONE,
-    MESH_GRAVE_MOUND,
-    MESH_DEAD_TREE,
-    MESH_IRON_GATE,
-    MESH_DOOR,
-    MESH_SANCTUARY_ARCH,
-    MESH_OPERATING_SLAB,
-    MESH_TESLA_COIL,
-    MESH_CANDELABRA_STAND,
-    MESH_CANDELABRA_WAX,
-    MESH_TORCH_STAND,
-    MESH_CRATE,
-    MESH_CELL_BARS,
-    MESH_SWITCH_CONSOLE,
-    MESH_PUDDLE,
-    MESH_MOONBEAM,
-    MESH_BRIDE_TORSO,
-    MESH_BRIDE_DRESS,
-    MESH_BRIDE_HEAD,
-    MESH_BRIDE_HAIR,
-    MESH_BRIDE_STREAK,
-    MESH_FRANKIE_BODY,
-    MESH_FRANKIE_HEAD,
-    MESH_GHOST,
-    MESH_SKELETON,
-    MESH_GHOUL,
-    MESH_PRISONER,
-    MESH_ORGAN_JAR,
-    MESH_ORGAN_HEART,
-    MESH_ORGAN_BRAIN,
-    MESH_ORGAN_LUNGS,
-    MESH_ORGAN_KIDNEYS,
-    MESH_ORGAN_LIVER,
-    MESH_KEY,
-    MESH_SPADE,
-    MESH_PICKAXE,
-    MESH_LAMP,
-    MESH_ELIXIR,
-    MESH_FUSE,
-    MESH_UNIT_CUBE,
-    MESH_BRAZIER,
-    MESH_SARCOPHAGUS,
-    MESH_RUBBLE,
-    MESH_SKULL_PILE,
-    MESH_BOOKSHELF,
-    MESH_CHAIN_HANG,
-    MESH_CROSS_BROKEN,
-    MESH_THRESHOLD_STEP,
-    MESH_FENCE_SPIKES,
-    MESH_DIORAMA_SKIRT,
-    MESH_DITCH,
-    MESH_WALL_MOSS,
-    MESH_FLOOR_MOSS,
+    MESH_WALL_FULL, MESH_WALL_CUTAWAY, MESH_WALL_ARCH, MESH_WALL_CRACKED,
+    MESH_BUTTRESS, MESH_PILLAR, MESH_GRAVESTONE, MESH_GRAVE_MOUND, MESH_DEAD_TREE,
+    MESH_IRON_GATE, MESH_DOOR, MESH_SANCTUARY_ARCH, MESH_OPERATING_SLAB,
+    MESH_TESLA_COIL, MESH_CANDELABRA_STAND, MESH_CANDELABRA_WAX, MESH_TORCH_STAND,
+    MESH_CRATE, MESH_CELL_BARS, MESH_SWITCH_CONSOLE, MESH_PUDDLE, MESH_MOONBEAM,
+    MESH_BRIDE_TORSO, MESH_BRIDE_DRESS, MESH_BRIDE_HEAD, MESH_BRIDE_HAIR, MESH_BRIDE_STREAK,
+    MESH_FRANKIE_BODY, MESH_FRANKIE_HEAD,
+    MESH_GHOST, MESH_SKELETON, MESH_GHOUL, MESH_PRISONER,
+    MESH_ORGAN_JAR, MESH_ORGAN_HEART, MESH_ORGAN_BRAIN, MESH_ORGAN_LUNGS, MESH_ORGAN_KIDNEYS, MESH_ORGAN_LIVER,
+    MESH_KEY, MESH_SPADE, MESH_PICKAXE, MESH_LAMP, MESH_ELIXIR, MESH_FUSE, MESH_UNIT_CUBE,
+    MESH_BRAZIER, MESH_SARCOPHAGUS, MESH_RUBBLE, MESH_SKULL_PILE, MESH_BOOKSHELF,
+    MESH_CHAIN_HANG, MESH_CROSS_BROKEN, MESH_THRESHOLD_STEP, MESH_FENCE_SPIKES,
+    MESH_DIORAMA_SKIRT, MESH_DITCH, MESH_WALL_MOSS, MESH_FLOOR_MOSS,
+    MESH_CRUMBLE_PILLAR, MESH_TOWER_WALL, MESH_SPIRAL_STAIRCASE, MESH_ABYSS_GAP,
     MESH_COUNT
 };
 
@@ -288,63 +141,40 @@ inline ItemType keyColorToItem(KeyColor c) {
     }
 }
 
-inline bool isOrganItem(ItemType t) {
-    return t >= ItemType::OrganHeart && t <= ItemType::OrganLiver;
-}
-
-inline OrganType itemToOrgan(ItemType t) {
-    return static_cast<OrganType>(static_cast<uint8_t>(t) - static_cast<uint8_t>(ItemType::OrganHeart));
-}
+inline bool isOrganItem(ItemType t) { return t >= ItemType::OrganHeart && t <= ItemType::OrganLiver; }
+inline OrganType itemToOrgan(ItemType t) { return static_cast<OrganType>(static_cast<uint8_t>(t) - static_cast<uint8_t>(ItemType::OrganHeart)); }
 
 inline const char* itemName(ItemType t) {
     switch (t) {
-        case ItemType::KeyIron:      return "Iron Key";
-        case ItemType::KeyAmber:     return "Amber Key";
-        case ItemType::KeyEmerald:   return "Emerald Key";
-        case ItemType::KeySapphire:  return "Sapphire Key";
-        case ItemType::KeyRuby:      return "Ruby Key";
-        case ItemType::KeyAmethyst:  return "Amethyst Key";
-        case ItemType::KeyGold:      return "Gold Key";
-        case ItemType::Spade:        return "Gravedigger Spade";
-        case ItemType::Pickaxe:      return "Iron Pickaxe";
-        case ItemType::Lamp:         return "Storm Lamp";
-        case ItemType::Elixir:       return "Calming Elixir";
-        case ItemType::Fuse:         return "Tesla Fuse";
-        case ItemType::OrganHeart:   return "Heart";
-        case ItemType::OrganBrain:   return "Brain";
-        case ItemType::OrganLungs:   return "Lungs";
-        case ItemType::OrganKidneys: return "Kidneys";
-        case ItemType::OrganLiver:   return "Liver";
-        default:                     return "Empty";
+        case ItemType::KeyIron: return "Iron Key"; case ItemType::KeyAmber: return "Amber Key";
+        case ItemType::KeyEmerald: return "Emerald Key"; case ItemType::KeySapphire: return "Sapphire Key";
+        case ItemType::KeyRuby: return "Ruby Key"; case ItemType::KeyAmethyst: return "Amethyst Key";
+        case ItemType::KeyGold: return "Gold Key"; case ItemType::Spade: return "Gravedigger Spade";
+        case ItemType::Pickaxe: return "Iron Pickaxe"; case ItemType::Lamp: return "Storm Lamp";
+        case ItemType::Elixir: return "Calming Elixir"; case ItemType::Fuse: return "Tesla Fuse";
+        case ItemType::OrganHeart: return "Heart"; case ItemType::OrganBrain: return "Brain";
+        case ItemType::OrganLungs: return "Lungs"; case ItemType::OrganKidneys: return "Kidneys";
+        case ItemType::OrganLiver: return "Liver"; default: return "Empty";
     }
 }
 
 inline const char* itemShortName(ItemType t) {
     switch (t) {
-        case ItemType::KeyIron:      return "IRON";
-        case ItemType::KeyAmber:     return "AMBER";
-        case ItemType::KeyEmerald:   return "EMER.";
-        case ItemType::KeySapphire:  return "SAPPH.";
-        case ItemType::KeyRuby:      return "RUBY";
-        case ItemType::KeyAmethyst:  return "AMETH.";
-        case ItemType::KeyGold:      return "GOLD";
-        case ItemType::Spade:        return "SPADE";
-        case ItemType::Pickaxe:      return "PICK";
-        case ItemType::Lamp:         return "LAMP";
-        case ItemType::Elixir:       return "ELIXIR";
-        case ItemType::Fuse:         return "FUSE";
-        default:                     return "";
+        case ItemType::KeyIron: return "IRON"; case ItemType::KeyAmber: return "AMBER";
+        case ItemType::KeyEmerald: return "EMER."; case ItemType::KeySapphire: return "SAPPH.";
+        case ItemType::KeyRuby: return "RUBY"; case ItemType::KeyAmethyst: return "AMETH.";
+        case ItemType::KeyGold: return "GOLD"; case ItemType::Spade: return "SPADE";
+        case ItemType::Pickaxe: return "PICK"; case ItemType::Lamp: return "LAMP";
+        case ItemType::Elixir: return "ELIXIR"; case ItemType::Fuse: return "FUSE";
+        default: return "";
     }
 }
 
 inline const char* organName(OrganType o) {
     switch (o) {
-        case OrganType::Heart:   return "Heart";
-        case OrganType::Brain:   return "Brain";
-        case OrganType::Lungs:   return "Lungs";
-        case OrganType::Kidneys: return "Kidneys";
-        case OrganType::Liver:   return "Liver";
-        default:                 return "?";
+        case OrganType::Heart: return "Heart"; case OrganType::Brain: return "Brain";
+        case OrganType::Lungs: return "Lungs"; case OrganType::Kidneys: return "Kidneys";
+        case OrganType::Liver: return "Liver"; default: return "?";
     }
 }
 
@@ -361,29 +191,17 @@ inline const char* zoneName(ZoneType z) {
 
 inline const char* qualityName(QualityLevel q) {
     switch (q) {
-        case QualityLevel::Ultra:    return "ULTRA";
+        case QualityLevel::Ultra: return "ULTRA";
         case QualityLevel::Balanced: return "BALANCED";
-        case QualityLevel::Fast:     return "FAST";
-        default:                     return "ULTRA";
+        case QualityLevel::Fast: return "FAST";
+        default: return "ULTRA";
     }
 }
 
-inline Direction oppositeDir(Direction d) {
-    return static_cast<Direction>((static_cast<uint8_t>(d) + 2) & 3);
-}
+inline Direction oppositeDir(Direction d) { return static_cast<Direction>((static_cast<uint8_t>(d) + 2) & 3); }
 
-struct DoorInfo {
-    DoorState state = DoorState::Solid;
-    int targetRoom = -1;
-    KeyColor lockColor = KeyColor::None;
-};
-
-struct WorldPickup {
-    ItemType item = ItemType::None;
-    glm::vec3 pos{0.0f};
-    bool collected = false;
-    bool hiddenInGrave = false;
-};
+struct DoorInfo { DoorState state = DoorState::Solid; int targetRoom = -1; KeyColor lockColor = KeyColor::None; };
+struct WorldPickup { ItemType item = ItemType::None; glm::vec3 pos{0.0f}; bool collected = false; bool hiddenInGrave = false; };
 
 struct PropInstance {
     PropType type = PropType::Pillar;
@@ -396,36 +214,26 @@ struct PropInstance {
     bool dug = false;
     float digProgress = 0.0f;
     ItemType graveLoot = ItemType::None;
+    int crumbleState = 0;   // 0=solid, 1=shaking, 2=collapsed
+    float crumbleTimer = 0.0f;
+    int dialIndex = -1;     // 0, 1, 2 for Tower Lab Tesla puzzle coils!
 };
 
-struct EnemySpawn {
-    EnemyType type = EnemyType::Ghost;
-    glm::vec3 pos{0.0f};
-    glm::vec3 patrolA{0.0f};
-    glm::vec3 patrolB{0.0f};
-};
-
-struct PrisonerInfo {
-    bool present = false;
-    glm::vec3 pos{0.0f};
-    bool freed = false;
-    ItemType rewardItem = ItemType::Elixir;
-    std::string message;
-};
-
-struct LightDef {
-    glm::vec3 pos{0.0f};
-    glm::vec3 color{1.0f};
-    float intensity = 1.0f;
-    float radius = 6.0f;
-    float flicker = 0.0f;
-};
+struct EnemySpawn { EnemyType type = EnemyType::Ghost; glm::vec3 pos{0.0f}; glm::vec3 patrolA{0.0f}; glm::vec3 patrolB{0.0f}; };
+struct PrisonerInfo { bool present = false; glm::vec3 pos{0.0f}; bool freed = false; ItemType rewardItem = ItemType::Elixir; std::string message; };
+struct LightDef { glm::vec3 pos{0.0f}; glm::vec3 color{1.0f}; float intensity = 1.0f; float radius = 6.0f; float flicker = 0.0f; };
 
 struct RoomData {
     int id = 0;
     int gx = 0;
     int gy = 0;
     ZoneType zone = ZoneType::Graveyard;
+    RoomShape shape = RoomShape::Standard;
+    float minX = ROOM_MIN_X;
+    float maxX = ROOM_MAX_X;
+    float minZ = ROOM_MIN_Z;
+    float maxZ = ROOM_MAX_Z;
+    float towerRadius = 5.4f;
     std::string name;
     bool dark = false;
     bool outdoor = false;
@@ -445,140 +253,59 @@ struct RoomData {
 
 struct EnemyEntity {
     EnemyType type = EnemyType::Ghost;
-    glm::vec3 pos{0.0f};
-    glm::vec3 vel{0.0f};
-    glm::vec3 patrolA{0.0f};
-    glm::vec3 patrolB{0.0f};
-    float yaw = 0.0f;
-    float animPhase = 0.0f;
-    bool goingToB = true;
-    bool alert = false;
-    float attackCooldown = 0.0f;
-    float stunTimer = 0.0f;
-    float hitReactTimer = 0.0f;
-    float hitReactYaw = 0.0f;
+    glm::vec3 pos{0.0f}; glm::vec3 vel{0.0f}; glm::vec3 patrolA{0.0f}; glm::vec3 patrolB{0.0f};
+    float yaw = 0.0f; float animPhase = 0.0f; bool goingToB = true; bool alert = false;
+    float attackCooldown = 0.0f; float stunTimer = 0.0f; float hitReactTimer = 0.0f; float hitReactYaw = 0.0f;
     int hp = 3;
 };
 
-struct Vertex {
-    glm::vec3 pos;
-    glm::vec3 normal;
-    glm::vec2 uv;
-    glm::vec4 tangent;
-};
+struct Vertex { glm::vec3 pos; glm::vec3 normal; glm::vec2 uv; glm::vec4 tangent; };
 
-struct ParticleVertex {
-    glm::vec3 pos;
-    float size;
-    glm::vec4 color;
-    uint32_t kind;
-    float pad0, pad1, pad2;
-};
+struct ParticleVertex { glm::vec3 pos; float size; glm::vec4 color; uint32_t kind; float pad0, pad1, pad2; };
 static_assert(sizeof(ParticleVertex) == 48, "ParticleVertex must be 48 bytes");
 
-struct FireInstance {
-    glm::vec3 pos;
-    float width;
-    float height;
-    float seed;
-    float intensity;
-    float smokeAmt;
-};
+struct FireInstance { glm::vec3 pos; float width; float height; float seed; float intensity; float smokeAmt; };
 static_assert(sizeof(FireInstance) == 32, "FireInstance must be 32 bytes");
 
-struct LightningVertex {
-    glm::vec3 pos;
-    float alpha;
-    glm::vec4 color;
-};
+struct LightningVertex { glm::vec3 pos; float alpha; glm::vec4 color; };
 static_assert(sizeof(LightningVertex) == 32, "LightningVertex must be 32 bytes");
 
-struct GPULight {
-    glm::vec4 posRadius;
-    glm::vec4 colorIntensity;
-};
+struct GPULight { glm::vec4 posRadius; glm::vec4 colorIntensity; };
 static_assert(sizeof(GPULight) == 32, "GPULight must be 32 bytes");
 
 struct FrameUBO {
-    glm::mat4 view;
-    glm::mat4 proj;
-    glm::mat4 invProj;
-    glm::mat4 viewProj;
-    glm::mat4 lightViewProj;
-    glm::mat4 reflectViewProj;
-    glm::vec4 camPosTime;
-    glm::vec4 screenParams;
-    glm::vec4 moonDirIntensity;
-    glm::vec4 moonColorFlash;
-    glm::vec4 ambientFogDensity;
-    glm::vec4 fogColorDarkness;
-    glm::vec4 playerPosLamp;
-    glm::vec4 pointShadowPosRad;
+    glm::mat4 view, proj, invProj, viewProj, lightViewProj, reflectViewProj;
+    glm::vec4 camPosTime, screenParams, moonDirIntensity, moonColorFlash, ambientFogDensity, fogColorDarkness, playerPosLamp, pointShadowPosRad;
     glm::ivec4 counts;
     GPULight lights[MAX_GPU_LIGHTS];
 };
 static_assert(sizeof(FrameUBO) == 528 + 512, "FrameUBO std140 size mismatch");
 
-struct ObjectPushConstants {
-    glm::mat4 model;
-    glm::vec4 baseColor;
-    glm::vec4 emissiveLayer;
-    glm::vec4 matParams;
-    glm::vec4 extra;
-};
+struct ObjectPushConstants { glm::mat4 model; glm::vec4 baseColor, emissiveLayer, matParams, extra; };
 static_assert(sizeof(ObjectPushConstants) == 128, "ObjectPushConstants must be 128 bytes");
 
-constexpr float MAT_FLAG_GHOST       = 1.0f;
-constexpr float MAT_FLAG_PUDDLE      = 4.0f;
-constexpr float MAT_FLAG_CUTAWAY     = 8.0f;
-constexpr float MAT_FLAG_UNLIT       = 16.0f;
-constexpr float MAT_FLAG_WORLD_UV    = 32.0f;
-constexpr float MAT_FLAG_SSS         = 64.0f;
-constexpr float MAT_FLAG_VELVET      = 128.0f;
-constexpr float MAT_FLAG_CLIP_Y0     = 256.0f;
+constexpr float MAT_FLAG_GHOST = 1.0f, MAT_FLAG_PUDDLE = 4.0f, MAT_FLAG_CUTAWAY = 8.0f, MAT_FLAG_UNLIT = 16.0f;
+constexpr float MAT_FLAG_WORLD_UV = 32.0f, MAT_FLAG_SSS = 64.0f, MAT_FLAG_VELVET = 128.0f, MAT_FLAG_CLIP_Y0 = 256.0f;
 
-struct PointShadowPushConstants {
-    glm::mat4 faceViewProj;
-    glm::vec4 lightPosRadius;
-};
+struct PointShadowPushConstants { glm::mat4 faceViewProj; glm::vec4 lightPosRadius; };
 static_assert(sizeof(PointShadowPushConstants) == 80, "PointShadowPushConstants must be 80 bytes");
 
-struct PostPushConstants {
-    glm::vec4 params0;
-    glm::vec4 params1;
-    glm::vec4 params2;
-};
+struct PostPushConstants { glm::vec4 params0, params1, params2; };
 static_assert(sizeof(PostPushConstants) == 48, "PostPushConstants must be 48 bytes");
 
-struct BloomPushConstants {
-    glm::vec2 texelSize;
-    float filterRadius;
-    float isFirstPass;
-};
+struct BloomPushConstants { glm::vec2 texelSize; float filterRadius, isFirstPass; };
 static_assert(sizeof(BloomPushConstants) == 16, "BloomPushConstants must be 16 bytes");
 
-struct BlurPushConstants {
-    glm::vec2 texelStep;
-    float radius;
-    float pad;
-};
+struct BlurPushConstants { glm::vec2 texelStep; float radius, pad; };
 static_assert(sizeof(BlurPushConstants) == 16, "BlurPushConstants must be 16 bytes");
 
-struct SkyPushConstants {
-    glm::vec4 params0;
-    glm::vec4 params1;
-};
+struct SkyPushConstants { glm::vec4 params0, params1; };
 static_assert(sizeof(SkyPushConstants) == 32, "SkyPushConstants must be 32 bytes");
 
-struct BillboardsPushConstants {
-    glm::mat4 viewProj;
-};
+struct BillboardsPushConstants { glm::mat4 viewProj; };
 static_assert(sizeof(BillboardsPushConstants) == 64, "BillboardsPushConstants must be 64 bytes");
 
-struct VolumetricPushConstants {
-    glm::vec4 posRadius;
-    glm::vec4 colorMode;
-};
+struct VolumetricPushConstants { glm::vec4 posRadius, colorMode; };
 static_assert(sizeof(VolumetricPushConstants) == 32, "VolumetricPushConstants must be 32 bytes");
 
 } // namespace fk
