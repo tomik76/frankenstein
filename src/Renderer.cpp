@@ -1264,14 +1264,18 @@ void FrankensteinApp::buildSceneDraws(float dt) {
                 alphaDraws.push_back({ fk::MESH_ORGAN_JAR, makePC(jm, {0.65f,0.94f,1.0f,0.34f}, {0.22f,0.68f,0.85f,fk::TEX_EMISSIVE_GLASS}, 0.10f, 0.1f), false, true });
             }
         }
-        bool isVic = (game.phase == fk::GamePhase::Victory);
-        float twitch = isVic ? std::sin(game.victoryTimer * 24.0f) * 0.12f * (game.victoryTimer < 4.5f ? 1.0f : 0.15f) : 0.0f;
-        float riseY  = isVic ? smooth01(game.victoryTimer / 3.8f) * 0.65f : 0.0f;
-        // Slowly sits / stands upright during seconds 3.6 -> 6.2!
-        float standPitch = isVic ? (smooth01((game.victoryTimer - 3.6f) / 2.6f) * -1.42f) : 0.0f;
-        glm::mat4 fm = glm::rotate(makeTransform(r.slabPos + glm::vec3(twitch * 0.4f, 1.08f + riseY, 0.0f), twitch * 0.3f), standPitch, {1, 0, 0});
-        glm::vec3 aliveEm = isVic ? (glm::vec3(0.45f, 1.35f, 0.72f) * std::min(1.0f, game.victoryTimer * 0.45f)) : glm::vec3(0.0f);
-        opaqueDraws.push_back({ fk::MESH_FRANKIE_BODY, makePC(fm, {0.42f,0.56f,0.40f,1}, glm::vec4(aliveEm, fk::TEX_FABRIC), 0.85f, 0.0f, 1.0f, fk::MAT_FLAG_VELVET) });
+bool isVic = (game.phase == fk::GamePhase::Victory);
+        float twitch = isVic ? std::sin(game.victoryTimer * 22.0f) * 0.08f * (game.victoryTimer < 3.6f ? 1.0f : 0.12f) : 0.0f;
+        float standT = isVic ? smooth01((game.victoryTimer - 3.6f) / 2.6f) : 0.0f;
+        // POSITIVE +PI/2 around +X stands head (-Z) UP and boots (+Z) DOWN facing the camera (+Z)!
+        float standPitch = glm::mix(-0.18f, glm::half_pi<float>(), standT);
+        float stepFwdZ = standT * 1.58f; // steps smoothly off slab onto the marble floor!
+        float posY = 1.08f + (isVic ? (std::sin(standT * glm::pi<float>()) * 0.24f - 0.02f * standT) : 0.0f);
+        float aliveSway = (isVic && standT > 0.85f) ? std::sin(game.victoryTimer * 2.4f) * 0.08f : 0.0f;
+        glm::mat4 fm = glm::rotate(makeTransform(r.slabPos + glm::vec3(twitch * 0.35f, posY, stepFwdZ), twitch * 0.2f + aliveSway), standPitch, {1, 0, 0});
+        glm::vec3 skinEm = isVic ? (glm::vec3(0.10f, 0.34f, 0.16f) * std::min(1.0f, game.victoryTimer * 0.45f)) : glm::vec3(0.0f);
+        opaqueDraws.push_back({ fk::MESH_FRANKIE_BODY, makePC(fm, {0.26f,0.30f,0.26f,1}, glm::vec4(skinEm * 0.18f, fk::TEX_FABRIC), 0.88f, 0.0f, 1.0f, fk::MAT_FLAG_VELVET, 0.0f, 0.55f) });
+        opaqueDraws.push_back({ fk::MESH_FRANKIE_HEAD, makePC(fm, {0.58f,0.72f,0.52f,1}, glm::vec4(skinEm, fk::TEX_BONE_FLESH), 0.52f, 0.15f, 1.0f, fk::MAT_FLAG_SSS, 0.0f, 0.65f) });
         opaqueDraws.push_back({ fk::MESH_FRANKIE_HEAD, makePC(fm, {0.56f,0.70f,0.50f,1}, glm::vec4(aliveEm * 1.3f, fk::TEX_BONE_FLESH), 0.55f, 0.15f, 1.0f, fk::MAT_FLAG_SSS) });
     }
     if (r.prisoner.present && !r.prisoner.freed)

@@ -430,15 +430,62 @@ ProceduralMeshSet generateProceduralMeshes() {
             appendBranch(m, p2, p3, 0.029f, 0.026f, 8); appendBranch(m, p3, p4, 0.026f, 0.018f, 8);
         }
     }
+    // Sculpted 1931 Karloff Monster (dark wool coat, trousers, boots, flat-top hair, brows, eyes & scar)
     {
         MeshData& m = set.meshes[MESH_FRANKIE_BODY];
-        appendBox(m, {0,0.18f,-0.10f}, {0.66f,0.32f,0.88f}); appendBox(m, {-0.18f,0.14f,0.65f}, {0.22f,0.24f,0.80f}); appendBox(m, {0.18f,0.14f,0.65f}, {0.22f,0.24f,0.80f});
-        appendBox(m, {-0.44f,0.14f,-0.02f}, {0.17f,0.19f,0.78f}); appendBox(m, {0.44f,0.14f,-0.02f}, {0.17f,0.19f,0.78f});
+        // Heavy rounded boots (soles at z=+1.06, toes pointing +Y -> forward when standing!)
+        for (float s : {-1.0f, 1.0f}) {
+            appendSphere(m, {s * 0.16f, 0.18f, 0.99f}, {0.105f, 0.15f, 0.085f}, 8, 10);
+            appendCylinder(m, {0, 0, 0}, 0.088f, 0.102f, 0.44f, 10, true,
+                glm::rotate(glm::translate(glm::mat4(1.0f), {s * 0.15f, 0.14f, 0.50f}), PI * 0.5f, {1, 0, 0})); // shin
+            appendCylinder(m, {0, 0, 0}, 0.108f, 0.125f, 0.46f, 10, true,
+                glm::rotate(glm::translate(glm::mat4(1.0f), {s * 0.14f, 0.14f, 0.06f}), PI * 0.5f, {1, 0, 0})); // thigh
+        }
+        // Pelvis & broad tapered wool coat torso
+        appendSphere(m, {0.0f, 0.14f, 0.04f}, {0.25f, 0.15f, 0.14f}, 10, 12);
+        appendCylinder(m, {0, 0, 0}, 0.23f, 0.30f, 0.56f, 14, true,
+            glm::rotate(glm::translate(glm::mat4(1.0f), {0.0f, 0.15f, 0.02f}), -PI * 0.5f, {1, 0, 0}));
+        appendSphere(m, {0.0f, 0.16f, -0.44f}, {0.34f, 0.17f, 0.14f}, 10, 14); // broad shoulders
+        // Coat lapels & buttons
+        appendBox(m, {-0.10f, 0.30f, -0.34f}, {0.09f, 0.05f, 0.26f});
+        appendBox(m, { 0.10f, 0.30f, -0.34f}, {0.09f, 0.05f, 0.26f});
+        for (float bz : {-0.18f, -0.06f}) appendSphere(m, {0.0f, 0.31f, bz}, {0.026f, 0.022f, 0.026f}, 6, 8);
+        // Sculpted coat sleeves & shoulders
+        for (float s : {-1.0f, 1.0f}) {
+            appendSphere(m, {s * 0.34f, 0.15f, -0.46f}, {0.10f, 0.10f, 0.10f}, 8, 10);
+            appendBranch(m, {s * 0.34f, 0.15f, -0.45f}, {s * 0.40f, 0.16f, -0.10f}, 0.088f, 0.072f, 10);
+            appendBranch(m, {s * 0.40f, 0.16f, -0.10f}, {s * 0.37f, 0.20f,  0.22f}, 0.070f, 0.060f, 10);
+        }
+        // Iconic dark flat-top hair cap, heavy brow ridge, eyes, scar & grim mouth
+        appendSphere(m, {0.0f, 0.14f, -0.92f}, {0.148f, 0.158f, 0.095f}, 10, 14);
+        appendBox(m, {0.0f, 0.15f, -0.96f}, {0.26f, 0.26f, 0.08f});
+        appendBox(m, {0.0f, 0.285f, -0.84f}, {0.22f, 0.045f, 0.045f}); // heavy brow
+        appendSphere(m, {-0.058f, 0.268f, -0.795f}, {0.026f, 0.018f, 0.018f}, 6, 8);
+        appendSphere(m, { 0.058f, 0.268f, -0.795f}, {0.026f, 0.018f, 0.018f}, 6, 8);
+        appendBox(m, {0.0f, 0.268f, -0.695f}, {0.095f, 0.016f, 0.018f}); // mouth
+        appendBranch(m, {-0.08f, 0.292f, -0.88f}, {0.06f, 0.292f, -0.82f}, 0.009f, 0.009f, 5); // forehead scar
     }
+    // Pale sage-green stitched skin (head, neck, jaw, nose, ears, hands & silver bolts!)
     {
         MeshData& m = set.meshes[MESH_FRANKIE_HEAD];
-        appendBox(m, {0,0.20f,-0.76f}, {0.32f,0.34f,0.38f});
-        appendCylinder(m, {0,0,0}, 0.04f, 0.04f, 0.48f, 8, true, glm::rotate(glm::translate(glm::mat4(1.0f), {-0.24f,0.18f,-0.60f}), PI * 0.5f, {0,0,1}));
+        // Thick muscular neck + open shirt collar skin
+        appendCylinder(m, {0, 0, 0}, 0.098f, 0.095f, 0.22f, 12, true,
+            glm::rotate(glm::translate(glm::mat4(1.0f), {0.0f, 0.14f, -0.50f}), -PI * 0.5f, {1, 0, 0}));
+        // Sculpted square-jawed Karloff head, nose & ears
+        appendSphere(m, {0.0f, 0.15f, -0.78f}, {0.142f, 0.152f, 0.172f}, 12, 16);
+        appendBox(m, {0.0f, 0.16f, -0.71f}, {0.225f, 0.205f, 0.14f});
+        appendSphere(m, {0.0f, 0.298f, -0.755f}, {0.028f, 0.042f, 0.044f}, 8, 10); // nose
+        appendSphere(m, {-0.148f, 0.14f, -0.77f}, {0.026f, 0.036f, 0.048f}, 6, 8);
+        appendSphere(m, { 0.148f, 0.14f, -0.77f}, {0.026f, 0.036f, 0.048f}, 6, 8);
+        // Sculpted stitched wrists & heavy fists
+        for (float s : {-1.0f, 1.0f}) {
+            appendSphere(m, {s * 0.36f, 0.21f, 0.28f}, {0.068f, 0.062f, 0.075f}, 8, 10);
+        }
+        // Iconic silver neck electrodes/bolts with knurled caps
+        glm::mat4 bolt = glm::rotate(glm::translate(glm::mat4(1.0f), {-0.22f, 0.14f, -0.60f}), -PI * 0.5f, {0, 0, 1});
+        appendCylinder(m, {0, 0, 0}, 0.028f, 0.028f, 0.44f, 10, true, bolt);
+        appendSphere(m, {-0.22f, 0.14f, -0.60f}, {0.042f, 0.042f, 0.042f}, 8, 10);
+        appendSphere(m, { 0.22f, 0.14f, -0.60f}, {0.042f, 0.042f, 0.042f}, 8, 10);
     }
     {
         MeshData& m = set.meshes[MESH_GHOST];
