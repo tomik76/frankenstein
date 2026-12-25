@@ -1276,7 +1276,6 @@ bool isVic = (game.phase == fk::GamePhase::Victory);
         glm::vec3 skinEm = isVic ? (glm::vec3(0.10f, 0.34f, 0.16f) * std::min(1.0f, game.victoryTimer * 0.45f)) : glm::vec3(0.0f);
         opaqueDraws.push_back({ fk::MESH_FRANKIE_BODY, makePC(fm, {0.26f,0.30f,0.26f,1}, glm::vec4(skinEm * 0.18f, fk::TEX_FABRIC), 0.88f, 0.0f, 1.0f, fk::MAT_FLAG_VELVET, 0.0f, 0.55f) });
         opaqueDraws.push_back({ fk::MESH_FRANKIE_HEAD, makePC(fm, {0.58f,0.72f,0.52f,1}, glm::vec4(skinEm, fk::TEX_BONE_FLESH), 0.52f, 0.15f, 1.0f, fk::MAT_FLAG_SSS, 0.0f, 0.65f) });
-        opaqueDraws.push_back({ fk::MESH_FRANKIE_HEAD, makePC(fm, {0.56f,0.70f,0.50f,1}, glm::vec4(aliveEm * 1.3f, fk::TEX_BONE_FLESH), 0.55f, 0.15f, 1.0f, fk::MAT_FLAG_SSS) });
     }
     if (r.prisoner.present && !r.prisoner.freed)
         opaqueDraws.push_back({ fk::MESH_PRISONER, makePC(makeTransform(r.prisoner.pos + glm::vec3(0, std::sin(game.totalTime * 2.2f) * 0.04f, 0)), {0.72f,0.68f,0.60f,1}, {0.10f,0.08f,0.05f,fk::TEX_FABRIC}, 0.9f, 0.0f, 1.0f, fk::MAT_FLAG_VELVET) });
