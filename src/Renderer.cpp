@@ -20,6 +20,7 @@ constexpr uint32_t FK_KEY_F2  = KEY_F2;
 constexpr uint32_t FK_KEY_TAB = 0x17;
 constexpr uint32_t FK_KEY_F1  = 0x43;
 constexpr uint32_t FK_KEY_F2  = 0x44;
+constexpr uint32_t FK_KEY_V   = 0x37;
 #endif
 
 namespace {
@@ -952,7 +953,7 @@ void FrankensteinApp::windowResized() {
 
 void FrankensteinApp::keyPressed(uint32_t keyCode) {
     if (keyCode == KEY_E) pendingInput.interactPressed = true;
-    if (keyCode == KEY_SPACE) { pendingInput.jumpPressed = true; pendingInput.startPressed = true; }
+    if (keyCode == FK_KEY_V { pendingInput.jumpPressed = true; pendingInput.startPressed = true; }
     if (keyCode == FK_KEY_TAB || keyCode == KEY_Q) pendingInput.cyclePressed = true;
     if (keyCode == KEY_ENTER) pendingInput.startPressed = true;
     if (keyCode == KEY_ESCAPE || keyCode == KEY_P) pendingInput.pausePressed = true;
@@ -1265,17 +1266,54 @@ void FrankensteinApp::buildSceneDraws(float dt) {
             }
         }
 bool isVic = (game.phase == fk::GamePhase::Victory);
-        float twitch = isVic ? std::sin(game.victoryTimer * 22.0f) * 0.08f * (game.victoryTimer < 3.6f ? 1.0f : 0.12f) : 0.0f;
-        float standT = isVic ? smooth01((game.victoryTimer - 3.6f) / 2.6f) : 0.0f;
-        // POSITIVE +PI/2 around +X stands head (-Z) UP and boots (+Z) DOWN facing the camera (+Z)!
-        float standPitch = glm::mix(-0.18f, glm::half_pi<float>(), standT);
-        float stepFwdZ = standT * 1.58f; // steps smoothly off slab onto the marble floor!
-        float posY = 1.08f + (isVic ? (std::sin(standT * glm::pi<float>()) * 0.24f - 0.02f * standT) : 0.0f);
-        float aliveSway = (isVic && standT > 0.85f) ? std::sin(game.victoryTimer * 2.4f) * 0.08f : 0.0f;
-        glm::mat4 fm = glm::rotate(makeTransform(r.slabPos + glm::vec3(twitch * 0.35f, posY, stepFwdZ), twitch * 0.2f + aliveSway), standPitch, {1, 0, 0});
-        glm::vec3 skinEm = isVic ? (glm::vec3(0.10f, 0.34f, 0.16f) * std::min(1.0f, game.victoryTimer * 0.45f)) : glm::vec3(0.0f);
-        opaqueDraws.push_back({ fk::MESH_FRANKIE_BODY, makePC(fm, {0.26f,0.30f,0.26f,1}, glm::vec4(skinEm * 0.18f, fk::TEX_FABRIC), 0.88f, 0.0f, 1.0f, fk::MAT_FLAG_VELVET, 0.0f, 0.55f) });
-        opaqueDraws.push_back({ fk::MESH_FRANKIE_HEAD, makePC(fm, {0.58f,0.72f,0.52f,1}, glm::vec4(skinEm, fk::TEX_BONE_FLESH), 0.52f, 0.15f, 1.0f, fk::MAT_FLAG_SSS, 0.0f, 0.65f) });
+        float vt = isVic ? game.victoryTimer : 0.0f;
+
+        // 4-phase choreographed Karloff revival: Jolt -> Sit Up -> Stand Up -> Reach & Look!
+        float joltT  = isVic ? smooth01(vt / 1.8f) : 0.0f;
+        float sitT   = isVic ? smooth01((vt - 2.0f) / 1.7f) : 0.0f;
+        float standT = isVic ? smooth01((vt - 3.7f) / 1.6f) : 0.0f;
+        float idleT  = isVic ? smooth01((vt - 5.2f) / 0.8f) : 0.0f;
+
+        float twitch = (isVic && vt < 3.6f) ? std::sin(vt * 24.0f) * 0.06f * (1.0f - standT) : 0.0f;
+        float breath = idleT * std::sin(vt * 2.5f) * 0.025f;
+
+        // Hip world position: rests on slab -> edges forward while sitting -> steps onto floor (y=1.04 -> boots at 0.0!)
+        float hipY = 1.06f + 0.04f * sitT - 0.06f * standT + 0.16f * std::sin(standT * glm::pi<float>()) + breath;
+        float hipZ = 0.42f * sitT + 1.32f * standT;
+        glm::mat4 hipM = makeTransform(r.slabPos + glm::vec3(twitch * 0.35f, hipY, hipZ), twitch * 0.15f);
+
+        // Torso curls to seated upright (1.42) then full tall stand (+PI/2)
+        float torsoPitch = -0.18f + 0.16f * joltT + 1.44f * sitT + (glm::half_pi<float>() - 1.42f) * standT + breath * 1.4f;
+        glm::mat4 torsoM = glm::rotate(hipM, torsoPitch, {1, 0, 0});
+
+        // Thighs stay horizontal while sitting (0.0), then swing straight down (+PI/2) when standing!
+        float thighPitch = -0.18f + 0.18f * sitT + glm::half_pi<float>() * standT;
+        glm::mat4 thighM = glm::rotate(glm::translate(hipM, {0.0f, 0.14f, 0.04f}), thighPitch, {1, 0, 0});
+
+        // Knees twitch slightly during jolt, bend 90 deg (+PI/2) while sitting, straighten (0.0) as he stands!
+        float shinRelPitch = 0.28f * joltT * (1.0f - sitT) + glm::half_pi<float>() * sitT * (1.0f - standT);
+        glm::mat4 shinM = glm::rotate(glm::translate(thighM, {0.0f, 0.0f, 0.48f}), shinRelPitch, {1, 0, 0});
+
+        // Arms lift off slab during jolt, brace forward while sitting, raise outstretched in triumph when standing!
+        float armRelPitch = -0.35f * joltT - 0.35f * sitT - 1.25f * standT + 0.48f * idleT + breath * 2.0f;
+        glm::mat4 armsM = glm::rotate(glm::translate(torsoM, {0.0f, 0.16f, -0.44f}), armRelPitch, {1, 0, 0});
+
+        // Head nods dazed during sit-up, lifts & slowly turns left/right around local spine (-Z) once alive!
+        float headPitch = 0.22f * joltT * (1.0f - sitT) - 0.24f * sitT * (1.0f - standT) + 0.10f * idleT;
+        float headTurn  = (isVic && standT > 0.7f) ? std::sin((vt - 4.8f) * 1.45f) * 0.48f * idleT : 0.0f;
+        glm::mat4 headM = glm::rotate(glm::rotate(glm::translate(torsoM, {0.0f, 0.14f, -0.50f}), headPitch, {1, 0, 0}), headTurn, {0, 0, 1});
+
+        glm::vec3 skinEm = isVic ? (glm::vec3(0.09f, 0.32f, 0.15f) * std::min(1.0f, vt * 0.45f)) : glm::vec3(0.0f);
+        auto coatPC = [&](glm::mat4 mx) { return makePC(mx, {0.26f,0.30f,0.26f,1}, glm::vec4(skinEm * 0.15f, fk::TEX_FABRIC), 0.88f, 0.0f, 1.0f, fk::MAT_FLAG_VELVET, 0.0f, 0.55f); };
+        auto skinPC = [&](glm::mat4 mx) { return makePC(mx, {0.58f,0.72f,0.52f,1}, glm::vec4(skinEm, fk::TEX_BONE_FLESH), 0.52f, 0.15f, 1.0f, fk::MAT_FLAG_SSS, 0.0f, 0.65f); };
+
+        opaqueDraws.push_back({ fk::MESH_FRANKIE_BODY,   coatPC(torsoM) });
+        opaqueDraws.push_back({ fk::MESH_FRANKIE_THIGHS, coatPC(thighM) });
+        opaqueDraws.push_back({ fk::MESH_FRANKIE_SHINS,  coatPC(shinM)  });
+        opaqueDraws.push_back({ fk::MESH_FRANKIE_ARMS,   coatPC(armsM)  });
+        opaqueDraws.push_back({ fk::MESH_FRANKIE_HANDS,  skinPC(armsM)  });
+        opaqueDraws.push_back({ fk::MESH_FRANKIE_HEAD,   skinPC(headM)  });
+        opaqueDraws.push_back({ fk::MESH_FRANKIE_HAIR,   makePC(headM, {0.08f,0.07f,0.09f,1}, {0,0,0,fk::TEX_FABRIC}, 0.60f, 0.08f, 1.0f, 0.0f, 0.0f, 0.40f) });
     }
     if (r.prisoner.present && !r.prisoner.freed)
         opaqueDraws.push_back({ fk::MESH_PRISONER, makePC(makeTransform(r.prisoner.pos + glm::vec3(0, std::sin(game.totalTime * 2.2f) * 0.04f, 0)), {0.72f,0.68f,0.60f,1}, {0.10f,0.08f,0.05f,fk::TEX_FABRIC}, 0.9f, 0.0f, 1.0f, fk::MAT_FLAG_VELVET) });

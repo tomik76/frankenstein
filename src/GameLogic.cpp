@@ -301,8 +301,8 @@ void GameLogic::updateCrumblePillars(GameState& s, float dt) {
 }
 
 void GameLogic::updateMovement(GameState& s, const InputState& in, float dt) {
-    const glm::vec3 scrUp    = glm::normalize(glm::vec3(-1.0f, 0.0f, -1.0f));
-    const glm::vec3 scrRight = glm::normalize(glm::vec3( 1.0f, 0.0f, -1.0f));
+const glm::vec3 scrUp    = glm::vec3(0.0f, 0.0f, -1.0f); // Północ (góra mapy / skos góra-prawo)
+    const glm::vec3 scrRight = glm::vec3(1.0f, 0.0f,  0.0f); // Wschód (prawo mapy / skos dół-prawo)
 
     if (in.jumpPressed && s.playerGrounded) {
         s.playerJumpVel = 6.9f; s.playerGrounded = false; s.landSquashTimer = 0.0f;
