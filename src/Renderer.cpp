@@ -12,10 +12,12 @@
 constexpr uint32_t FK_KEY_TAB = VK_TAB;
 constexpr uint32_t FK_KEY_F1  = VK_F1;
 constexpr uint32_t FK_KEY_F2  = VK_F2;
+constexpr uint32_t FK_KEY_V   = 0x56;
 #elif defined(VK_USE_PLATFORM_WAYLAND_KHR)
 constexpr uint32_t FK_KEY_TAB = KEY_TAB;
 constexpr uint32_t FK_KEY_F1  = KEY_F1;
 constexpr uint32_t FK_KEY_F2  = KEY_F2;
+constexpr uint32_t FK_KEY_V   = KEY_V;
 #else
 constexpr uint32_t FK_KEY_TAB = 0x17;
 constexpr uint32_t FK_KEY_F1  = 0x43;
