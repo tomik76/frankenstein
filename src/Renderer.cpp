@@ -953,7 +953,7 @@ void FrankensteinApp::windowResized() {
 
 void FrankensteinApp::keyPressed(uint32_t keyCode) {
     if (keyCode == KEY_E) pendingInput.interactPressed = true;
-    if (keyCode == FK_KEY_V { pendingInput.jumpPressed = true; pendingInput.startPressed = true; }
+    if (keyCode == FK_KEY_V) { pendingInput.jumpPressed = true; pendingInput.startPressed = true; }
     if (keyCode == FK_KEY_TAB || keyCode == KEY_Q) pendingInput.cyclePressed = true;
     if (keyCode == KEY_ENTER) pendingInput.startPressed = true;
     if (keyCode == KEY_ESCAPE || keyCode == KEY_P) pendingInput.pausePressed = true;
