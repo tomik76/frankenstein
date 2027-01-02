@@ -214,7 +214,7 @@ void WorldData::build() {
     towerRadius = 5.4f;
     slabPos = { -1.0f, 2.0f, -29.0f };
     switchPos = { -6.5f, 2.0f, -24.5f };
-    playerStartPos = { -8.5f, 0.0f, 24.5f };
+    playerStartPos = { -18.5f, 0.0f, 31.5f };
 
     // =========================================================================
     // 1. NAMED ZONES (mapabride)

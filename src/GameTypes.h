@@ -23,10 +23,10 @@ constexpr float WALL_HEIGHT = 3.5f;
 constexpr float CUTAWAY_HEIGHT = 0.48f;
 constexpr float DOOR_HALF_W = 1.25f;
 
-constexpr float WORLD_MIN_X = -56.0f;
-constexpr float WORLD_MAX_X =  56.0f;
-constexpr float WORLD_MIN_Z = -44.0f;
-constexpr float WORLD_MAX_Z =  44.0f;
+constexpr float WORLD_MIN_X = -110.0f;
+constexpr float WORLD_MAX_X =  110.0f;
+constexpr float WORLD_MIN_Z =  -90.0f;
+constexpr float WORLD_MAX_Z =   90.0f;
 
 constexpr uint32_t MAX_GPU_LIGHTS = 16;
 constexpr uint32_t MAX_PARTICLES = 2048;
