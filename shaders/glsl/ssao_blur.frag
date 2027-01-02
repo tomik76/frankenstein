@@ -30,7 +30,7 @@ void main() {
             vec2 uv = clamp(inUV + pc.texelStep * float(i * s) * pc.radius, 0.0, 1.0);
             float d = texture(depthMap, uv).r;
             vec3 n = normalize(texture(normalMap, uv).xyz);
-            float wD = exp(-abs(d - cD) * 420.0);
+            float wD = exp(-abs(d - cD) * 65.0);
             float wN = pow(max(dot(cN, n), 0.0), 8.0);
             float w = weights[i] * wD * wN;
             sum += texture(aoMap, uv).r * w;
@@ -38,5 +38,5 @@ void main() {
         }
     }
 
-    outAO = clamp(sum / max(wSum, 1e-4), 0.12, 1.0);
+    outAO = clamp(sum / max(wSum, 1e-4), 0.18, 1.0);
 }
