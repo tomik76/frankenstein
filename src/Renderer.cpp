@@ -841,6 +841,141 @@ void FrankensteinApp::buildSceneDraws(float dt) {
         }
     }
 
+    // ---- Obiekty gry (rysowane w starym i nowym zamku) ----
+    auto addMesh = [&](fk::MeshId mesh, const glm::mat4& m, glm::vec3 color, fk::TextureLayer tex,
+                       float rough = 0.8f, float metal = 0.0f, glm::vec3 emissive = glm::vec3(0.0f)) {
+        opaqueDraws.push_back({ mesh, makePC(m, glm::vec4(color, 1.0f), glm::vec4(emissive, float(tex)), rough, metal) });
+    };
+    auto addGlass = [&](fk::MeshId mesh, const glm::mat4& m, glm::vec4 color, glm::vec3 emissive, float flags) {
+        alphaDraws.push_back({ mesh, makePC(m, color, glm::vec4(emissive, float(fk::TEX_EMISSIVE_GLASS)), 0.15f, 0.0f, 1.0f, flags), false, false });
+    };
+
+    // Drzwi: otwarte znikaja, pekniete to kruszaca sie sciana, zamki maja kolor klucza
+    for (const auto& d : game.world.doors) {
+        if (d.state == fk::DoorState::Open) continue;
+        const glm::mat4 m = makeTransform(d.pos, d.yaw);
+        if (d.state == fk::DoorState::Cracked) {
+            addMesh(fk::MESH_WALL_CRACKED, m, {0.70f, 0.66f, 0.62f}, fk::TEX_CRYPT_STONE, 0.95f);
+            continue;
+        }
+        addMesh(fk::MESH_DOOR, m, {0.80f, 0.62f, 0.45f}, fk::TEX_WOOD_PLANKS);
+        if (d.lockColor != fk::KeyColor::None) {
+            const glm::vec3 c = fk::keyColorRGB(d.lockColor);
+            addMesh(fk::MESH_UNIT_CUBE, glm::scale(glm::translate(m, {0.68f, 0.97f, 0.0f}), {0.30f, 0.44f, 0.44f}),
+                    c, fk::TEX_BRASS, 0.35f, 0.6f, c * 0.35f);
+        }
+    }
+
+    // Groby, cele, stoly (z potworem), cewki, konsola
+    for (const auto& p : game.world.props) {
+        const glm::mat4 m = makeTransform(p.pos, p.yaw, p.scale);
+        switch (p.type) {
+        case fk::PropType::Gravestone:
+            addMesh(fk::MESH_GRAVESTONE, m, {0.72f, 0.74f, 0.78f}, fk::TEX_CRYPT_STONE, 0.9f);
+            break;
+        case fk::PropType::GraveMound:
+            if (p.dug) {
+                const glm::mat4 hole = glm::scale(glm::rotate(m, glm::half_pi<float>(), {0.0f, 1.0f, 0.0f}), {0.85f, 1.0f, 0.87f});
+                addMesh(fk::MESH_DITCH, hole, {0.40f, 0.32f, 0.26f}, fk::TEX_GRAVEYARD_DIRT, 0.95f);
+            } else {
+                const float h = 1.0f - 0.7f * glm::clamp(p.digProgress, 0.0f, 1.0f);
+                addMesh(fk::MESH_GRAVE_MOUND, glm::scale(m, {1.0f, h, 1.0f}),
+                        p.isMarkedGrave ? glm::vec3(0.95f, 0.78f, 0.58f) : glm::vec3(0.62f, 0.52f, 0.44f),
+                        fk::TEX_GRAVEYARD_DIRT, 0.95f);
+            }
+            break;
+        case fk::PropType::PrisonCell:
+            addMesh(fk::MESH_CELL_BARS, m, {0.55f, 0.56f, 0.62f}, fk::TEX_WROUGHT_IRON, 0.45f, 0.8f);
+            break;
+        case fk::PropType::OperatingSlab:
+            addMesh(fk::MESH_OPERATING_SLAB, m, {0.70f, 0.72f, 0.76f}, fk::TEX_WROUGHT_IRON, 0.4f, 0.7f);
+            if (glm::distance(p.pos, game.world.slabPos) < 0.1f) {
+                // Potwor na pochylonym blacie glownego stolu; czesci maja pivoty w przestrzeni tulowia
+                const glm::mat4 body = glm::translate(
+                    glm::rotate(glm::translate(m, {0.0f, 0.98f, 0.0f}), -0.18f, {1.0f, 0.0f, 0.0f}), {0.0f, 0.10f, 0.0f});
+                const glm::mat4 head = glm::translate(body, {0.0f, 0.14f, -0.50f});
+                const glm::mat4 thighs = glm::translate(body, {0.0f, 0.14f, 0.04f});
+                const glm::mat4 arms = glm::translate(body, {0.0f, 0.16f, -0.44f});
+                const glm::vec3 skin(0.55f, 0.68f, 0.52f), coat(0.14f, 0.13f, 0.16f);
+                addMesh(fk::MESH_FRANKIE_BODY, body, coat, fk::TEX_FABRIC);
+                addMesh(fk::MESH_FRANKIE_HEAD, head, skin, fk::TEX_BONE_FLESH, 0.6f);
+                addMesh(fk::MESH_FRANKIE_HAIR, head, {0.06f, 0.05f, 0.06f}, fk::TEX_FABRIC);
+                addMesh(fk::MESH_FRANKIE_THIGHS, thighs, coat, fk::TEX_FABRIC);
+                addMesh(fk::MESH_FRANKIE_SHINS, glm::translate(thighs, {0.0f, 0.0f, 0.48f}), coat, fk::TEX_FABRIC);
+                addMesh(fk::MESH_FRANKIE_ARMS, arms, coat, fk::TEX_FABRIC);
+                addMesh(fk::MESH_FRANKIE_HANDS, arms, skin, fk::TEX_BONE_FLESH, 0.6f);
+            }
+            break;
+        case fk::PropType::TeslaCoil:
+            addMesh(fk::MESH_TESLA_COIL, m, {0.95f, 0.70f, 0.40f}, fk::TEX_BRASS, 0.3f, 0.85f, {0.04f, 0.05f, 0.12f});
+            break;
+        case fk::PropType::SwitchConsole:
+            addMesh(fk::MESH_SWITCH_CONSOLE, m, {0.80f, 0.62f, 0.38f}, fk::TEX_BRASS, 0.35f, 0.8f);
+            break;
+        default:
+            break;
+        }
+    }
+
+    // Wiezniowie
+    for (const auto& pr : game.world.prisoners) {
+        if (!pr.present || pr.freed) continue;
+        addMesh(fk::MESH_PRISONER, makeTransform(pr.pos), {0.62f, 0.52f, 0.42f}, fk::TEX_FABRIC, 0.9f);
+    }
+
+    // Przedmioty: unosza sie i obracaja, organy stoja w sloikach
+    for (size_t i = 0; i < game.world.pickups.size(); ++i) {
+        const auto& pk = game.world.pickups[i];
+        if (pk.collected || pk.hiddenInGrave || pk.item == fk::ItemType::None) continue;
+        if (fk::isOrganItem(pk.item)) {
+            const glm::mat4 jar = makeTransform(pk.pos);
+            const auto organ = fk::MeshId(fk::MESH_ORGAN_HEART + uint32_t(fk::itemToOrgan(pk.item)));
+            addMesh(organ, jar, {0.85f, 0.30f, 0.35f}, fk::TEX_BONE_FLESH, 0.4f, 0.0f, {0.12f, 0.02f, 0.03f});
+            addGlass(fk::MESH_ORGAN_JAR, jar, {0.60f, 0.90f, 0.85f, 0.28f}, {0.02f, 0.06f, 0.05f}, 0.0f);
+            continue;
+        }
+        const float phase = game.totalTime * 2.0f + float(i);
+        const glm::mat4 m = makeTransform(pk.pos + glm::vec3(0.0f, 0.35f + 0.08f * std::sin(phase), 0.0f),
+                                          game.totalTime * 1.2f + float(i));
+        const fk::KeyColor kc = fk::itemToKeyColor(pk.item);
+        if (kc != fk::KeyColor::None) {
+            const glm::vec3 c = fk::keyColorRGB(kc);
+            addMesh(fk::MESH_KEY, m, c, fk::TEX_BRASS, 0.25f, 0.7f, c * 0.30f);
+            continue;
+        }
+        switch (pk.item) {
+        case fk::ItemType::Spade:   addMesh(fk::MESH_SPADE, m, {0.80f, 0.70f, 0.55f}, fk::TEX_WOOD_PLANKS); break;
+        case fk::ItemType::Pickaxe: addMesh(fk::MESH_PICKAXE, m, {0.72f, 0.74f, 0.80f}, fk::TEX_WROUGHT_IRON, 0.4f, 0.8f); break;
+        case fk::ItemType::Lamp:    addMesh(fk::MESH_LAMP, m, {1.0f, 0.82f, 0.42f}, fk::TEX_BRASS, 0.25f, 0.88f, {0.42f, 0.26f, 0.06f}); break;
+        case fk::ItemType::Elixir:  addMesh(fk::MESH_ELIXIR, m, {0.30f, 0.92f, 0.82f}, fk::TEX_EMISSIVE_GLASS, 0.15f, 0.0f, {0.05f, 0.35f, 0.30f}); break;
+        case fk::ItemType::Fuse:    addMesh(fk::MESH_FUSE, m, {0.66f, 0.48f, 1.0f}, fk::TEX_EMISSIVE_GLASS, 0.2f, 0.2f, {0.22f, 0.10f, 0.45f}); break;
+        default: break;
+        }
+    }
+
+    // Duchy, szkielety, ghule. UWAGA: nazwa game.enemies zalozona (GameState jest w GameLogic.h)
+    for (const auto& e : game.enemies) {
+        if (e.hp <= 0) continue;
+        const glm::vec3 flash(e.hitReactTimer > 0.0f ? 0.35f : 0.0f, 0.0f, 0.0f);
+        switch (e.type) {
+        case fk::EnemyType::Ghost: {
+            const float lift = 0.10f + 0.12f * std::sin(game.totalTime * 2.2f + e.animPhase);
+            addGlass(fk::MESH_GHOST, makeTransform(e.pos + glm::vec3(0.0f, lift, 0.0f), e.yaw),
+                     {0.55f, 0.85f, 1.0f, 0.45f}, glm::vec3(0.10f, 0.22f, 0.34f) + flash, fk::MAT_FLAG_GHOST);
+            break;
+        }
+        case fk::EnemyType::Skeleton:
+        case fk::EnemyType::Ghoul: {
+            const bool skel = (e.type == fk::EnemyType::Skeleton);
+            const float bob = 0.04f * std::abs(std::sin(e.animPhase));
+            addMesh(skel ? fk::MESH_SKELETON : fk::MESH_GHOUL, makeTransform(e.pos + glm::vec3(0.0f, bob, 0.0f), e.yaw),
+                    skel ? glm::vec3(0.88f, 0.84f, 0.72f) : glm::vec3(0.42f, 0.52f, 0.36f),
+                    fk::TEX_BONE_FLESH, 0.7f, 0.0f, flash);
+            break;
+        }
+        }
+    }
+
     // Postac Panny Mlodej
     float ww = game.walkWeight;
     float dtS = std::max(dt, 0.001f);
