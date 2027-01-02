@@ -232,7 +232,32 @@ void main() {
         outColor = vec4(pc.baseColor.rgb + pc.emissiveLayer.rgb, pc.baseColor.a);
         return;
     }
-
+    // Szybka sciezka FAST (AMD Radeon HD 8330 / iGPU): 1 tekstura + Half-Lambert + maks. 4 swiatla
+    if (quality == 2) {
+        vec3 alb = texture(albedoArray, vec3(inUV, pc.emissiveLayer.w)).rgb * pc.baseColor.rgb;
+        vec3 L0 = normalize(ubo.moonDirIntensity.xyz);
+        float mDiff = max(dot(geoN, L0), 0.0) * 0.72 + 0.28;
+        vec3 col = alb * (ubo.ambientFogDensity.rgb * 1.8 + ubo.moonColorFlash.rgb * (ubo.moonDirIntensity.w * 0.36 * mDiff));
+        int lc = min(ubo.counts.x, 4);
+        for (int i = 0; i < lc; ++i) {
+            vec3 lv = ubo.lights[i].posRadius.xyz - inWorldPos;
+            float rad = ubo.lights[i].posRadius.w;
+            float d2 = dot(lv, lv);
+            if (d2 >= rad * rad) continue;
+            float d = sqrt(d2);
+            float att = 1.0 - d / rad;
+            float nl = max(dot(geoN, lv / max(d, 1e-4)), 0.0) * 0.7 + 0.3;
+            col += alb * ubo.lights[i].colorIntensity.rgb * (ubo.lights[i].colorIntensity.w * att * att * nl * 0.28);
+        }
+        col += pc.emissiveLayer.rgb;
+        float alpha = pc.baseColor.a;
+        if ((flags & 1) != 0) {
+            col = vec3(0.14, 0.56, 0.44) + pc.emissiveLayer.rgb * 0.5;
+            alpha = 0.65;
+        }
+        outColor = vec4(col, alpha);
+        return;
+    }
     vec3 T = normalize(inTangent.xyz - geoN * dot(geoN, inTangent.xyz));
     vec3 B = cross(geoN, T) * inTangent.w;
     mat3 TBN = mat3(T, B, geoN);
