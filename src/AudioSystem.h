@@ -4,14 +4,25 @@
 
 namespace fk {
 
-enum class AudioEventType : uint8_t {
+enum class AudioEventType {
     None = 0,
     Thunder,
     CoilZap,
     DialClick,
     Pickup,
     DoorUnlock,
-    PuzzleSolved
+    PuzzleSolved,
+
+    ShovelDig,
+    PickaxeBreak,
+    KeyUnlock,
+    EnemyHit,
+    EnemyKill,
+    PlayerHurt,
+    PlayerDeath,
+    CalmPotion,
+
+    Count
 };
 
 struct AudioEvent {

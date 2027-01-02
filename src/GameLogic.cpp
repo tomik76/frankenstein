@@ -430,6 +430,7 @@ void GameLogic::updateMovement(GameState& s, const InputState& in, float dt) {
             s.playerBaseY = s.world.surfaceHeightAt(s.playerPos.x, s.playerPos.z);
             s.playerVel = {0,0,0}; s.walkWeight = 0.0f; s.moveLean = 0.0f; s.hasMoveTarget = false;
             spawnBurst(s, s.playerPos + glm::vec3(0, 0.3f, 0), {0.55f,0.48f,0.42f,0.85f}, 14, 2, 1.8f);
+            s.emitAudio(AudioEventType::PlayerHurt, 1.0f, 0.0f);
             pushToast(s, "Fell in chasm! Jump [SPACE] onto stone pillars!", 2.4f);
         } else if (!onPillar) {
             bool nearAnyGap = false;
@@ -467,7 +468,7 @@ void GameLogic::updateAutoPickup(GameState& s) {
             addItem(s, pk.item);
 
             startAnim(s, PlayerAnim::Pickup, 0.46f, pk.item);
-            s.emitAudio(AudioEventType::Pickup, 1.0f);
+            s.emitAudio(AudioEventType::Pickup, 1.0f, 0.0f);
 
             spawnBurst(
                 s,
@@ -521,10 +522,11 @@ void GameLogic::updateActionAnim(GameState& s, float dt) {
                 s.bonkWorldPos = headPos + glm::vec3(0, 0.35f, 0); s.bonkTimer = 0.72f; s.bpm = std::max(BPM_BASE, s.bpm - 6.0f);
                 if (e.hp <= 0) {
                     s.bonkText = (e.type == EnemyType::Ghost) ? "BANISHED!" : "SMASHED!";
+                    s.emitAudio(AudioEventType::EnemyKill, 1.0f, 0.0f);
                     spawnBurst(s, e.pos + glm::vec3(0,0.85f,0), e.type == EnemyType::Ghost ? glm::vec4(0.30f,0.95f,0.78f,0.85f) : glm::vec4(0.75f,0.68f,0.56f,0.9f), 26, (e.type == EnemyType::Ghost ? 3u : 6u), 2.4f);
                     s.bpm = std::max(BPM_BASE, s.bpm - 10.0f); pushToast(s, e.type == EnemyType::Ghost ? "Ghost banished!" : "Enemy defeated!", 1.8f);
                     s.enemies.erase(s.enemies.begin() + static_cast<std::ptrdiff_t>(i)); continue;
-                } else s.bonkText = isHeavy ? "BONK!" : "THWACK!";
+                } else {s.bonkText = isHeavy ? "BONK!" : "THWACK!";s.emitAudio(AudioEventType::EnemyHit, 1.0f, 0.0f);}
             }
             ++i;
         }
@@ -683,19 +685,57 @@ void GameLogic::handleInteract(GameState& s) {
         if (di.state == DoorState::Locked) {
             ItemType needed = keyColorToItem(di.lockColor);
             if (hasItem(s, needed)) {
-                startAnim(s, PlayerAnim::Unlock, 0.48f, needed); consumeItem(s, needed); di.state = DoorState::Open;
-                s.emitAudio(AudioEventType::DoorUnlock, 1.0f);
-                spawnBurst(s, di.pos + glm::vec3(0,1.2f,0), glm::vec4(keyColorRGB(di.lockColor),1), 18, 4, 2.2f);
-                pushToast(s, std::string("Unlocked door with ") + itemName(needed) + "!"); updateObjective(s); return;
-            } else { startAnim(s, PlayerAnim::Unlock, 0.34f, held); pushToast(s, std::string("Locked! Requires ") + itemName(needed)); return; }
+                startAnim(s, PlayerAnim::Unlock, 0.48f, needed);
+                consumeItem(s, needed);
+                di.state = DoorState::Open;
+
+                s.emitAudio(AudioEventType::DoorUnlock, 1.0f, 0.0f);
+
+                spawnBurst(
+                    s,
+                    di.pos + glm::vec3(0,1.2f,0),
+                    glm::vec4(keyColorRGB(di.lockColor),1),
+                    18, 4, 2.2f
+                );
+
+                pushToast(s, std::string("Unlocked door with ") +
+                    itemName(needed) + "!");
+
+                updateObjective(s);
+                return;
+            } else {
+                startAnim(s, PlayerAnim::Unlock, 0.34f, held);
+                pushToast(s, std::string("Locked! Requires ") +
+                    itemName(needed));
+                return;
+            }
         }
-        if (di.state == DoorState::Cracked) {
+                if (di.state == DoorState::Cracked) {
             if (s.hasPickaxe) {
-                startAnim(s, PlayerAnim::Bash, 0.52f, ItemType::Pickaxe); di.state = DoorState::Open;
-                s.emitAudio(AudioEventType::DoorUnlock, 1.2f);
-                s.lightningFlash = 0.25f; s.cameraShakeTimer = 0.16f; s.cameraShakeAmp = 0.22f;
-                pushToast(s, "Cracked wall shattered!"); spawnBurst(s, di.pos + glm::vec3(0,1,0), {0.55f,0.52f,0.48f,0.85f}, 28, 2, 2.8f); return;
-            } else { startAnim(s, PlayerAnim::Swing, 0.46f, held); pushToast(s, "Cracked wall - find the Iron Pickaxe!"); return; }
+                startAnim(s, PlayerAnim::Bash, 0.52f, ItemType::Pickaxe);
+                di.state = DoorState::Open;
+
+                s.emitAudio(AudioEventType::PickaxeBreak, 1.0f, 0.0f);
+
+                s.lightningFlash = 0.25f;
+                s.cameraShakeTimer = 0.16f;
+                s.cameraShakeAmp = 0.22f;
+
+                pushToast(s, "Cracked wall shattered!");
+
+                spawnBurst(
+                    s,
+                    di.pos + glm::vec3(0,1,0),
+                    {0.55f,0.52f,0.48f,0.85f},
+                    28, 2, 2.8f
+                );
+
+                return;
+            } else {
+                startAnim(s, PlayerAnim::Swing, 0.46f, held);
+                pushToast(s, "Cracked wall - find the Iron Pickaxe!");
+                return;
+            }
         }
     }
 
@@ -777,6 +817,7 @@ void GameLogic::handleInteract(GameState& s) {
     if (held == ItemType::Elixir) {
         startAnim(s, PlayerAnim::Drink, 0.52f, ItemType::Elixir); consumeItem(s, ItemType::Elixir);
         s.bpm = std::max(BPM_BASE, s.bpm - 75.0f); spawnBurst(s, pp + glm::vec3(0,1.2f,0), {0.32f,0.98f,0.85f,0.9f}, 14, 3, 1.5f);
+        s.emitAudio(AudioEventType::CalmPotion, 1.0f, 0.0f);
         pushToast(s, "Drank Calming Elixir! Heart rate steadied."); return;
     }
 
@@ -847,6 +888,7 @@ void GameLogic::updateEnemies(GameState& s, float dt) {
             glm::vec3 push = (dist > 0.01f) ? (toP / dist) : glm::vec3(0,0,1);
             s.playerPos += push * 0.95f; resolveCollisions(s, s.playerPos, 0.36f, false);
             s.cameraShakeTimer = 0.16f; s.cameraShakeAmp = 0.24f;
+            s.emitAudio(AudioEventType::PlayerHurt, 1.0f, 0.0f);
             pushToast(s, "Press [E] to bash enemies!");
         }
     }
