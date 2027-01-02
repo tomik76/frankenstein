@@ -23,15 +23,9 @@ constexpr uint32_t FK_KEY_V = 0x37, FK_KEY_SPACE = 0x41, FK_KEY_M = 0x3A, FK_KEY
 
 namespace {
 
-struct CastleCutTri { glm::vec3 v0, v1, v2, center; float maxY = 0.0f; bool big = false; uint32_t i0 = 0, i1 = 0, i2 = 0; };
 struct CastleGPUBatch {
     fk::CastleBatchHeader header{};
     fk::GPUMesh gpu{};
-    std::vector<CastleCutTri> tris;
-    std::vector<uint32_t> cutIndices;
-    std::array<vks::Buffer, maxConcurrentFrames> cutIBs{};
-    std::array<uint32_t, maxConcurrentFrames> uploadedVer{};
-    uint32_t cutCount = 0;
 };
 struct CastleDrawItem { size_t batchIdx = 0; fk::ObjectPushConstants pc{}; bool castsShadow = true; bool inReflection = true; };
 
@@ -69,63 +63,6 @@ const std::vector<fk::LightDef>& getCastleLights() {
         { { 38.0f, 4.5f,-34.0f}, {0.45f,0.68f,0.96f}, 5.0f, 20.0f, 0.8f },
     };
     return lights;
-}
-
-inline bool ptInTri2D(float px, float py, float ax, float ay, float bx, float by, float cx, float cy) {
-    float d1 = (px-bx)*(ay-by)-(ax-bx)*(py-by), d2 = (px-cx)*(by-cy)-(bx-cx)*(py-cy), d3 = (px-ax)*(cy-ay)-(cx-ax)*(py-ay);
-    return !(((d1<0)||(d2<0)||(d3<0)) && ((d1>0)||(d2>0)||(d3>0)));
-}
-
-void updateCastleCutaway(const fk::GameState& game, uint32_t frameIdx) {
-    if (!gCastleLoaded || !gWallCutaway) return;
-    bool moved = (glm::distance(game.playerPos, gLastCutPlayerPos) > 0.42f)
-              || (std::abs(game.playerBaseY - gLastCutBaseY) > 0.25f)
-              || (std::abs(gCamYaw - gLastCutYaw) > 0.045f)
-              || (std::abs(gCamPitch - gLastCutPitch) > 0.045f)
-              || (gShowRoofs != gLastCutRoofs);
-    if (moved) {
-        gLastCutPlayerPos = game.playerPos; gLastCutBaseY = game.playerBaseY;
-        gLastCutYaw = gCamYaw; gLastCutPitch = gCamPitch; gLastCutRoofs = gShowRoofs;
-        gCastleCutVer++;
-    }
-    if (gLastCutBuiltVer != gCastleCutVer) {
-        gLastCutBuiltVer = gCastleCutVer;
-        const glm::vec3 eye = game.playerPos + glm::vec3(0.0f, game.playerBaseY + 1.15f, 0.0f);
-        const float floorCutY = game.playerBaseY + 0.55f, roofCutY = game.playerBaseY + 1.45f;
-        auto inEll = [&](const glm::vec3& p, float rx, float ry, float yOff) {
-            glm::vec3 v = p - eye;
-            if (glm::dot(v, gCamFwd) <= 0.35f) return false;
-            float dx = glm::dot(v, gCamRight) / rx, dy = (glm::dot(v, gCamUp) - yOff) / ry;
-            return (dx*dx + dy*dy) <= 1.0f;
-        };
-        for (auto& b : gCastleBatches) {
-            if (b.header.isWater != 0 || b.tris.empty()) continue;
-            const bool isRoof = (b.header.isRoof != 0);
-            if (isRoof && !gShowRoofs) { b.cutCount = 0; b.cutIndices.clear(); continue; }
-            const float rx = isRoof ? 9.5f : 5.8f, ry = isRoof ? 9.5f : 6.2f, yo = isRoof ? 1.4f : 0.8f;
-            const float yKeep = isRoof ? roofCutY : floorCutY;
-            b.cutIndices.clear();
-            for (const auto& t : b.tris) {
-                bool cut = false;
-                if (t.maxY > yKeep) {
-                    glm::vec3 q0 = t.v0 - eye, q1 = t.v1 - eye, q2 = t.v2 - eye;
-                    if (glm::dot(q0, gCamFwd) > 0.35f || glm::dot(q1, gCamFwd) > 0.35f || glm::dot(q2, gCamFwd) > 0.35f) {
-                        if (inEll(t.center, rx, ry, yo) || inEll(t.v0, rx, ry, yo) || inEll(t.v1, rx, ry, yo) || inEll(t.v2, rx, ry, yo)) cut = true;
-                        else if (t.big && ptInTri2D(0.0f, 0.5f, glm::dot(q0,gCamRight), glm::dot(q0,gCamUp),
-                                                    glm::dot(q1,gCamRight), glm::dot(q1,gCamUp), glm::dot(q2,gCamRight), glm::dot(q2,gCamUp))) cut = true;
-                    }
-                    if (!cut && isRoof && glm::distance(glm::vec2(t.center.x, t.center.z), glm::vec2(eye.x, eye.z)) < 9.5f) cut = true;
-                }
-                if (!cut) { b.cutIndices.push_back(t.i0); b.cutIndices.push_back(t.i1); b.cutIndices.push_back(t.i2); }
-            }
-            b.cutCount = static_cast<uint32_t>(b.cutIndices.size());
-        }
-    }
-    for (auto& b : gCastleBatches) {
-        if (b.header.isWater != 0 || b.uploadedVer[frameIdx] == gCastleCutVer) continue;
-        if (b.cutCount > 0 && b.cutIBs[frameIdx].mapped) memcpy(b.cutIBs[frameIdx].mapped, b.cutIndices.data(), b.cutCount * sizeof(uint32_t));
-        b.uploadedVer[frameIdx] = gCastleCutVer;
-    }
 }
 
 inline glm::mat4 makeTransform(glm::vec3 pos, float yaw = 0.0f, glm::vec3 scale = glm::vec3(1.0f)) {
@@ -212,7 +149,6 @@ FrankensteinApp::~FrankensteinApp() {
     if (uiInitialized) { ui.freeResources(); uiInitialized = false; }
     for (auto& cb : gCastleBatches) {
         cb.gpu.vertexBuffer.destroy(); cb.gpu.indexBuffer.destroy();
-        for (uint32_t f = 0; f < maxConcurrentFrames; ++f) cb.cutIBs[f].destroy();
     }
     gCastleBatches.clear(); gCastleOpaqueDraws.clear(); gCastleAlphaDraws.clear(); gCastleLoaded = false;
     destroyOffscreenTargets(); destroyRenderTarget(shadowRT);
@@ -380,22 +316,6 @@ void FrankensteinApp::uploadProceduralMeshes() {
             gCastleBatches.reserve(raw.size());
             for (const auto& rb : raw) {
                 CastleGPUBatch gb{}; gb.header = rb.header; uploadOne(rb.mesh, gb.gpu);
-                const auto& vs = rb.mesh.vertices; const auto& ix = rb.mesh.indices;
-                if (gb.header.isWater == 0 && !ix.empty()) {
-                    gb.tris.reserve(ix.size() / 3);
-                    for (size_t k = 0; k + 2 < ix.size(); k += 3) {
-                        uint32_t i0 = ix[k], i1 = ix[k+1], i2 = ix[k+2];
-                        glm::vec3 a = vs[i0].pos, b = vs[i1].pos, c = vs[i2].pos;
-                        float span = std::max({glm::length(b-a), glm::length(c-b), glm::length(a-c)});
-                        gb.tris.push_back({a, b, c, (a+b+c)*(1.0f/3.0f), std::max({a.y,b.y,c.y}), span > 6.0f, i0, i1, i2});
-                    }
-                    gb.cutIndices.reserve(ix.size()); gb.cutCount = static_cast<uint32_t>(ix.size());
-                    VkDeviceSize iBytes = ix.size() * sizeof(uint32_t);
-                    for (uint32_t f = 0; f < maxConcurrentFrames; ++f) {
-                        VK_CHECK_RESULT(vulkanDevice->createBuffer(VK_BUFFER_USAGE_INDEX_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &gb.cutIBs[f], iBytes, const_cast<uint32_t*>(ix.data())));
-                        VK_CHECK_RESULT(gb.cutIBs[f].map()); gb.uploadedVer[f] = 0;
-                    }
-                }
                 gCastleBatches.push_back(std::move(gb));
             }
             gCastleLoaded = true; std::printf("[FKMC] Uploaded visual '%s' (%zu batches)\n", p, gCastleBatches.size()); return;
@@ -789,7 +709,7 @@ void FrankensteinApp::updateFrameUBO(uint32_t frameIdx, float dt) {
     currentUBO.moonColorFlash = glm::vec4(0.56f, 0.68f, 1.0f, game.lightningFlash);
     currentUBO.ambientFogDensity = glm::vec4(gCastleLoaded ? glm::vec3(0.08f, 0.085f, 0.125f) : glm::vec3(0.028f, 0.036f, 0.072f), gCastleLoaded ? 0.004f : 0.014f);
     currentUBO.fogColorDarkness = glm::vec4(0.014f, 0.020f, 0.044f, 0.0f);
-    currentUBO.playerPosLamp = glm::vec4(game.playerPos, game.hasLamp ? 1.0f : 0.0f);
+    currentUBO.playerPosLamp = glm::vec4(game.playerPos.x, game.playerBaseY + 1.0f, game.playerPos.z, game.hasLamp ? 1.0f : 0.0f);
 
     const bool isFast = (quality == fk::QualityLevel::Fast);
     const int maxLights = isFast ? 4 : static_cast<int>(fk::MAX_GPU_LIGHTS) - 2;
@@ -818,7 +738,7 @@ void FrankensteinApp::updateFrameUBO(uint32_t frameIdx, float dt) {
     glm::vec3 psPos = lCount > 0 ? glm::vec3(currentUBO.lights[0].posRadius) : glm::vec3(0.0f);
     float psRad = lCount > 0 ? currentUBO.lights[0].posRadius.w : 0.0f;
     currentUBO.pointShadowPosRad = glm::vec4(psPos, psRad);
-    int packedW = (static_cast<int>(quality) << 1) | (hasWaterVisible ? 8 : 0);
+    int packedW = (static_cast<int>(quality) << 1) | (hasWaterVisible ? 8 : 0) | ((gCastleLoaded && gWallCutaway) ? 16 : 0);
     currentUBO.counts = glm::ivec4(lCount, game.currentOutdoor ? 1 : 0, game.inSanctuary ? 1 : 0, packedW);
     memcpy(frameUBOs[frameIdx].mapped, &currentUBO, sizeof(fk::FrameUBO));
     reflectUBO = currentUBO;
@@ -870,8 +790,9 @@ void FrankensteinApp::buildSceneDraws(float dt) {
                     false
                 });
             } else {
-                glm::vec3 em = (h.emissive > 0.01f) ? (glm::vec3(bc) * h.emissive) : glm::vec3(0.0f);
-                float flags = (h.emissive > 0.01f) ? 0.0f : fk::MAT_FLAG_WORLD_UV;
+                float emScale = isFast ? 0.45f : 1.0f;
+                glm::vec3 em = (h.emissive > 0.01f) ? (glm::vec3(bc) * h.emissive * emScale) : glm::vec3(0.0f);
+                float flags = ((h.emissive > 0.01f) ? 0.0f : fk::MAT_FLAG_WORLD_UV) + 512.0f;
                 bool casts = (h.emissive <= 0.01f);
                 gCastleOpaqueDraws.push_back({
                     i,
@@ -994,8 +915,6 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
     VkDeviceSize zero = 0;
     const bool isFast = (quality == fk::QualityLevel::Fast);
 
-    updateCastleCutaway(game, frameIdx);
-
     auto drawMeshList = [&](const std::vector<fk::DrawCallItem>& list, VkPipelineLayout lay, bool shOnly, bool rfOnly, bool clipY0) {
         int last = -1;
         for (const auto& dc : list) {
@@ -1006,17 +925,16 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
             vkCmdDrawIndexed(cmd, meshes[dc.mesh].indexCount, 1, 0, 0, 0);
         }
     };
-    auto drawCastleList = [&](const std::vector<CastleDrawItem>& list, VkPipelineLayout lay, bool shOnly, bool rfOnly, bool clipY0, bool useCut) {
+    auto drawCastleList = [&](const std::vector<CastleDrawItem>& list, VkPipelineLayout lay, bool shOnly, bool rfOnly, bool clipY0) {
         for (const auto& dc : list) {
             if ((shOnly && !dc.castsShadow) || (rfOnly && !dc.inReflection)) continue;
             const auto& cb = gCastleBatches[dc.batchIdx];
-            bool cutNow = (useCut && gWallCutaway && cb.header.isWater == 0 && cb.cutIBs[frameIdx].buffer != VK_NULL_HANDLE);
-            uint32_t cnt = cutNow ? cb.cutCount : cb.gpu.indexCount; if (cnt == 0) continue;
+            if (cb.gpu.indexCount == 0) continue;
             fk::ObjectPushConstants pc = clipY0 ? withFlag(dc.pc, fk::MAT_FLAG_CLIP_Y0) : dc.pc;
             vkCmdPushConstants(cmd, lay, VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
-            vkCmdBindVertexBuffers(cmd,0,1,&cb.gpu.vertexBuffer.buffer,&zero);
-            vkCmdBindIndexBuffer(cmd, cutNow ? cb.cutIBs[frameIdx].buffer : cb.gpu.indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
-            vkCmdDrawIndexed(cmd, cnt, 1, 0, 0, 0);
+            vkCmdBindVertexBuffers(cmd, 0, 1, &cb.gpu.vertexBuffer.buffer, &zero);
+            vkCmdBindIndexBuffer(cmd, cb.gpu.indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
+            vkCmdDrawIndexed(cmd, cb.gpu.indexCount, 1, 0, 0, 0);
         }
     };
 
@@ -1038,7 +956,7 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
             vkCmdSetViewport(cmd,0,1,&vp); vkCmdSetScissor(cmd,0,1,&rc); vkCmdSetDepthBias(cmd,1.25f,0,1.75f);
             vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,shadowPipeline);
             vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pbrPipeLayout,0,1,&sceneDescSets[frameIdx],0,nullptr);
-            drawCastleList(gCastleOpaqueDraws, pbrPipeLayout, true, false, false, false);
+            drawCastleList(gCastleOpaqueDraws, pbrPipeLayout, true, false, false);
             drawMeshList(opaqueDraws, pbrPipeLayout, true, false, false);
         } else gFastShadowCleared = true;
         vkCmdEndRenderPass(cmd);
@@ -1056,7 +974,7 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
             if (currentUBO.pointShadowPosRad.w > 0.1f) {
                 vkCmdSetViewport(cmd,0,1,&vp); vkCmdSetScissor(cmd,0,1,&rc); vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pointShadowPipeline);
                 vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pointShadowPipeLayout,0,1,&pointFaceDescSets[frameIdx][f],0,nullptr);
-                drawCastleList(gCastleOpaqueDraws, pointShadowPipeLayout, true, false, false, false);
+                drawCastleList(gCastleOpaqueDraws, pointShadowPipeLayout, true, false, false);
                 drawMeshList(opaqueDraws, pointShadowPipeLayout, true, false, false);
             }
             vkCmdEndRenderPass(cmd);
@@ -1072,7 +990,7 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
         VkViewport vp=vks::initializers::viewport(float(prepassNormalRT.width),float(prepassNormalRT.height),0,1); VkRect2D rc=vks::initializers::rect2D(prepassNormalRT.width,prepassNormalRT.height,0,0);
         vkCmdSetViewport(cmd,0,1,&vp); vkCmdSetScissor(cmd,0,1,&rc); vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,prepassPipeline);
         vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pbrPipeLayout,0,1,&sceneDescSets[frameIdx],0,nullptr);
-        drawCastleList(gCastleOpaqueDraws, pbrPipeLayout, false, false, false, true);
+        drawCastleList(gCastleOpaqueDraws, pbrPipeLayout, false, false, false);
         drawMeshList(opaqueDraws, pbrPipeLayout, false, false, false);
         vkCmdEndRenderPass(cmd);
         VkViewport svp=vks::initializers::viewport(float(ssaoWidth),float(ssaoHeight),0,1); VkRect2D ssc=vks::initializers::rect2D(ssaoWidth,ssaoHeight,0,0);
@@ -1087,7 +1005,7 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
             vkCmdSetViewport(cmd,0,1,&rvp); vkCmdSetScissor(cmd,0,1,&rsc);
             vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pbrPipeLayout,0,1,&reflectDescSets[frameIdx],0,nullptr);
             vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,reflectOpaquePipeline);
-            drawCastleList(gCastleOpaqueDraws, pbrPipeLayout, false, true, true, false);
+            drawCastleList(gCastleOpaqueDraws, pbrPipeLayout, false, true, true);
             drawMeshList(opaqueDraws, pbrPipeLayout, false, true, true);
             vkCmdEndRenderPass(cmd);
         }
@@ -1106,10 +1024,10 @@ void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx
         }
         vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pbrPipeLayout,0,1,&sceneDescSets[frameIdx],0,nullptr);
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pbrOpaquePipeline);
-        drawCastleList(gCastleOpaqueDraws, pbrPipeLayout, false, false, false, true);
+        drawCastleList(gCastleOpaqueDraws, pbrPipeLayout, false, false, false);
         drawMeshList(opaqueDraws, pbrPipeLayout, false, false, false);
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pbrAlphaPipeline);
-        drawCastleList(gCastleAlphaDraws, pbrPipeLayout, false, false, false, false);
+        drawCastleList(gCastleAlphaDraws, pbrPipeLayout, false, false, false);
         drawMeshList(alphaDraws, pbrPipeLayout, false, false, false);
         if (fCount) { vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,firePipeline); vkCmdBindVertexBuffers(cmd,0,1,&fireBuffers[frameIdx].buffer,&zero); vkCmdDraw(cmd,6,fCount,0,0); }
         if (pCount) { fk::BillboardsPushConstants bb{currentUBO.viewProj}; vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,particlePipeline); vkCmdPushConstants(cmd,billboardPipeLayout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(bb),&bb); vkCmdBindVertexBuffers(cmd,0,1,&particleBuffers[frameIdx].buffer,&zero); vkCmdDraw(cmd,6,pCount,0,0); }
@@ -1173,6 +1091,13 @@ void FrankensteinApp::updateGameHUD() {
     ImGui::NewFrame();
     const float W = float(width), H = float(height);
     const ImGuiWindowFlags noD = ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoCollapse;
+
+    if (game.phase == fk::GamePhase::Playing && !game.actionPrompt.empty()) {
+        ImGui::SetNextWindowPos({W*0.5f, H-106}, ImGuiCond_Always, {0.5f, 1.0f});
+        ImGui::Begin("##Prompt", nullptr, noD|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
+        ImGui::TextColored({1.0f, 0.90f, 0.52f, 1.0f}, "%s", game.actionPrompt.c_str());
+        ImGui::End();
+    }
 
     if (game.phase == fk::GamePhase::Title) {
         ImGui::SetNextWindowPos({W*0.5f,H*0.42f}, ImGuiCond_Always, {0.5f,0.5f}); ImGui::SetNextWindowSize({600,0});
