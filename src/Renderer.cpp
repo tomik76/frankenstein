@@ -601,7 +601,8 @@ VkPipelineShaderStageCreateInfo FrankensteinApp::loadGameShader(const std::strin
 
 void FrankensteinApp::createPipelines() {
     std::vector<VkDynamicState> dsV = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-    auto dyn = vks::initializers::pipelineDynamicStateCreateInfo(dsV), vp = vks::initializers::pipelineViewportStateCreateInfo(1,1);
+auto dyn = vks::initializers::pipelineDynamicStateCreateInfo(dsV);
+    auto vp = vks::initializers::pipelineViewportStateCreateInfo(1, 1);
     auto ms = vks::initializers::pipelineMultisampleStateCreateInfo(VK_SAMPLE_COUNT_1_BIT);
     auto triIA = vks::initializers::pipelineInputAssemblyStateCreateInfo(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,0,VK_FALSE);
     auto lineIA = vks::initializers::pipelineInputAssemblyStateCreateInfo(VK_PRIMITIVE_TOPOLOGY_LINE_LIST,0,VK_FALSE);
@@ -748,68 +749,110 @@ void FrankensteinApp::updateFrameUBO(uint32_t frameIdx, float dt) {
     camFollowPos = glm::mix(camFollowPos, desired, 1.0f - std::exp(-10.0f * std::max(dt, 0.001f)));
     glm::vec3 target = camFollowPos;
     float camDist = gCastleLoaded ? 46.83f : 26.8f, cp = std::cos(gCamPitch), sp = std::sin(gCamPitch);
-    glm::vec3 camOff(std::sin(gCamYaw)*cp*camDist, sp*camDist, std::cos(gCamYaw)*cp*camDist);
+    glm::vec3 camOff(std::sin(gCamYaw) * cp * camDist, sp * camDist, std::cos(gCamYaw) * cp * camDist);
     glm::vec3 camPos = target + camOff;
     gCamFwd = glm::normalize(camOff);
-    gCamRight = glm::normalize(glm::cross(glm::vec3(0,1,0), gCamFwd));
+    gCamRight = glm::normalize(glm::cross(glm::vec3(0.0f, 1.0f, 0.0f), gCamFwd));
     gCamUp = glm::cross(gCamFwd, gCamRight);
 
     float halfH = (gCastleLoaded ? 12.0f * gCastleZoom : 8.4f) * game.cameraZoomMul, halfW = halfH * aspect;
-    glm::mat4 view = glm::lookAt(camPos, target, glm::vec3(0,1,0));
-    glm::mat4 proj = glm::orthoRH(-halfW, halfW, -halfH, halfH, 0.5f, gCastleLoaded ? 180.0f : 75.0f); proj[1][1] *= -1.0f;
+    glm::mat4 view = glm::lookAt(camPos, target, glm::vec3(0.0f, 1.0f, 0.0f));
+    glm::mat4 proj = glm::orthoRH(-halfW, halfW, -halfH, halfH, 0.5f, gCastleLoaded ? 180.0f : 75.0f);
+    proj[1][1] *= -1.0f;
     float mirrorY = gCastleLoaded ? -2.05f : ((game.playerBaseY > 1.2f) ? 2.0f : 0.0f);
-    glm::mat4 refView = glm::lookAt({camPos.x, 2*mirrorY-camPos.y, camPos.z}, {target.x, 2*mirrorY-target.y, target.z}, {0,1,0});
+    glm::mat4 refView = glm::lookAt(
+        glm::vec3(camPos.x, 2.0f * mirrorY - camPos.y, camPos.z),
+        glm::vec3(target.x, 2.0f * mirrorY - target.y, target.z),
+        glm::vec3(0.0f, 1.0f, 0.0f));
 
     glm::vec3 moonDir = glm::normalize(glm::vec3(0.76f, 0.46f, 0.44f));
-    float shH = gCastleLoaded ? 38.0f : 16.0f, tu = (shH*2.0f)/float(fk::SHADOW_MAP_SIZE);
-    glm::vec3 lR = glm::normalize(glm::cross({0,1,0}, moonDir)), lU = glm::cross(moonDir, lR);
-    glm::vec3 lT = lR*(std::floor(glm::dot(camFollowPos,lR)/tu)*tu) + lU*(std::floor(glm::dot(camFollowPos,lU)/tu)*tu);
-    glm::mat4 lV = glm::lookAt(lT + moonDir*(gCastleLoaded?62.0f:26.0f), lT, {0,1,0});
-    glm::mat4 lP = glm::orthoRH(-shH, shH, -shH, shH, 1.0f, gCastleLoaded?150.0f:56.0f); lP[1][1] *= -1.0f;
+    float shH = gCastleLoaded ? 38.0f : 16.0f, tu = (shH * 2.0f) / float(fk::SHADOW_MAP_SIZE);
+    glm::vec3 lR = glm::normalize(glm::cross(glm::vec3(0.0f, 1.0f, 0.0f), moonDir));
+    glm::vec3 lU = glm::cross(moonDir, lR);
+    glm::vec3 lT = lR * (std::floor(glm::dot(camFollowPos, lR) / tu) * tu)
+                 + lU * (std::floor(glm::dot(camFollowPos, lU) / tu) * tu);
+    glm::mat4 lV = glm::lookAt(lT + moonDir * (gCastleLoaded ? 62.0f : 26.0f), lT, glm::vec3(0.0f, 1.0f, 0.0f));
+    glm::mat4 lP = glm::orthoRH(-shH, shH, -shH, shH, 1.0f, gCastleLoaded ? 150.0f : 56.0f);
+    lP[1][1] *= -1.0f;
 
     currentUBO = {};
-    currentUBO.view = view; currentUBO.proj = proj; currentUBO.invProj = glm::inverse(proj);
-    currentUBO.viewProj = proj*view; currentUBO.lightViewProj = lP*lV; currentUBO.reflectViewProj = proj*refView;
-    currentUBO.camPosTime = {camPos, game.totalTime}; currentUBO.screenParams = {wF, hF, 1.0f/wF, 1.0f/hF}; hasValidViewProj = true;
-    currentUBO.moonDirIntensity = {moonDir, gCastleLoaded ? 2.65f : (game.currentOutdoor ? 2.65f : 0.48f)};
-    currentUBO.moonColorFlash = {0.56f, 0.68f, 1.0f, game.lightningFlash};
-    currentUBO.ambientFogDensity = {gCastleLoaded ? glm::vec3(0.08f,0.085f,0.125f) : glm::vec3(0.028f,0.036f,0.072f), gCastleLoaded ? 0.004f : 0.014f};
-    currentUBO.fogColorDarkness = {0.014f, 0.020f, 0.044f, 0.0f};
-    currentUBO.playerPosLamp = {game.playerPos, game.hasLamp ? 1.0f : 0.0f};
+    currentUBO.view = view;
+    currentUBO.proj = proj;
+    currentUBO.invProj = glm::inverse(proj);
+    currentUBO.viewProj = proj * view;
+    currentUBO.lightViewProj = lP * lV;
+    currentUBO.reflectViewProj = proj * refView;
+    currentUBO.camPosTime = glm::vec4(camPos, game.totalTime);
+    currentUBO.screenParams = glm::vec4(wF, hF, 1.0f / wF, 1.0f / hF);
+    hasValidViewProj = true;
+    currentUBO.moonDirIntensity = glm::vec4(moonDir, gCastleLoaded ? 2.65f : (game.currentOutdoor ? 2.65f : 0.48f));
+    currentUBO.moonColorFlash = glm::vec4(0.56f, 0.68f, 1.0f, game.lightningFlash);
+    currentUBO.ambientFogDensity = glm::vec4(gCastleLoaded ? glm::vec3(0.08f, 0.085f, 0.125f) : glm::vec3(0.028f, 0.036f, 0.072f), gCastleLoaded ? 0.004f : 0.014f);
+    currentUBO.fogColorDarkness = glm::vec4(0.014f, 0.020f, 0.044f, 0.0f);
+    currentUBO.playerPosLamp = glm::vec4(game.playerPos, game.hasLamp ? 1.0f : 0.0f);
 
     const bool isFast = (quality == fk::QualityLevel::Fast);
     const int maxLights = isFast ? 4 : static_cast<int>(fk::MAX_GPU_LIGHTS) - 2;
     int lCount = 0;
-    auto pushL = [&](glm::vec3 p, glm::vec3 c, float i, float r){ if (lCount < maxLights) { currentUBO.lights[lCount].posRadius={p,r}; currentUBO.lights[lCount].colorIntensity={c,i}; lCount++; } };
-    if (game.hasLamp) pushL(game.lampWorldPos, {1.0f,0.68f,0.28f}, gCastleLoaded?9.5f:7.8f, gCastleLoaded?16.5f:11.5f);
+    auto pushL = [&](glm::vec3 p, glm::vec3 c, float i, float r) {
+        if (lCount < maxLights) {
+            currentUBO.lights[lCount].posRadius = glm::vec4(p, r);
+            currentUBO.lights[lCount].colorIntensity = glm::vec4(c, i);
+            lCount++;
+        }
+    };
+    if (game.hasLamp)
+        pushL(game.lampWorldPos, glm::vec3(1.0f, 0.68f, 0.28f), gCastleLoaded ? 9.5f : 7.8f, gCastleLoaded ? 16.5f : 11.5f);
     const auto& pool = gCastleLoaded ? getCastleLights() : game.world.lights;
     struct CL { float d2; const fk::LightDef* l; };
     std::vector<CL> cands; cands.reserve(pool.size());
-    for (const auto& l : pool) { float d2 = (l.pos.x-camFollowPos.x)*(l.pos.x-camFollowPos.x)+(l.pos.z-camFollowPos.z)*(l.pos.z-camFollowPos.z); if (d2 < 65.0f*65.0f) cands.push_back({d2,&l}); }
-    std::sort(cands.begin(), cands.end(), [](const CL& a, const CL& b){ return a.d2 < b.d2; });
-    for (const auto& c : cands) { if (lCount >= maxLights) break; pushL(c.l->pos, c.l->color, c.l->intensity*1.65f, c.l->radius*1.15f); }
+    for (const auto& l : pool) {
+        float d2 = (l.pos.x - camFollowPos.x) * (l.pos.x - camFollowPos.x) + (l.pos.z - camFollowPos.z) * (l.pos.z - camFollowPos.z);
+        if (d2 < 65.0f * 65.0f) cands.push_back({d2, &l});
+    }
+    std::sort(cands.begin(), cands.end(), [](const CL& a, const CL& b) { return a.d2 < b.d2; });
+    for (const auto& c : cands) {
+        if (lCount >= maxLights) break;
+        pushL(c.l->pos, c.l->color, c.l->intensity * 1.65f, c.l->radius * 1.15f);
+    }
     glm::vec3 psPos = lCount > 0 ? glm::vec3(currentUBO.lights[0].posRadius) : glm::vec3(0.0f);
     float psRad = lCount > 0 ? currentUBO.lights[0].posRadius.w : 0.0f;
-    currentUBO.pointShadowPosRad = {psPos, psRad};
+    currentUBO.pointShadowPosRad = glm::vec4(psPos, psRad);
     int packedW = (static_cast<int>(quality) << 1) | (hasWaterVisible ? 8 : 0);
-    currentUBO.counts = {lCount, game.currentOutdoor?1:0, game.inSanctuary?1:0, packedW};
+    currentUBO.counts = glm::ivec4(lCount, game.currentOutdoor ? 1 : 0, game.inSanctuary ? 1 : 0, packedW);
     memcpy(frameUBOs[frameIdx].mapped, &currentUBO, sizeof(fk::FrameUBO));
-    reflectUBO = currentUBO; reflectUBO.view = refView; reflectUBO.viewProj = proj*refView;
-    reflectUBO.camPosTime = {camPos.x, 2*mirrorY-camPos.y, camPos.z, game.totalTime};
+    reflectUBO = currentUBO;
+    reflectUBO.view = refView;
+    reflectUBO.viewProj = proj * refView;
+    reflectUBO.camPosTime = glm::vec4(camPos.x, 2.0f * mirrorY - camPos.y, camPos.z, game.totalTime);
     memcpy(reflectUBOs[frameIdx].mapped, &reflectUBO, sizeof(fk::FrameUBO));
     if (quality == fk::QualityLevel::Ultra && psRad > 0.1f) {
         glm::mat4 pP = glm::perspectiveRH(glm::half_pi<float>(), 1.0f, 0.12f, psRad);
-        const glm::vec3 ds[6]={{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}}, us[6]={{0,-1,0},{0,-1,0},{0,0,1},{0,0,-1},{0,-1,0},{0,-1,0}};
-        for (uint32_t f=0;f<6;++f){ fk::PointFaceUBO pf{pP*glm::lookAt(psPos,psPos+ds[f],us[f]),{psPos,psRad}}; memcpy(pointFaceUBOs[frameIdx][f].mapped,&pf,sizeof(pf)); }
+        const glm::vec3 ds[6] = { {1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1} };
+        const glm::vec3 us[6] = { {0,-1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}, {0,-1,0}, {0,-1,0} };
+        for (uint32_t f = 0; f < 6; ++f) {
+            fk::PointFaceUBO pf{ pP * glm::lookAt(psPos, psPos + ds[f], us[f]), glm::vec4(psPos, psRad) };
+            memcpy(pointFaceUBOs[frameIdx][f].mapped, &pf, sizeof(pf));
+        }
     }
 }
 
 void FrankensteinApp::buildSceneDraws(float dt) {
-    opaqueDraws.clear(); alphaDraws.clear(); fireInstances.clear(); volItems.clear();
-    gCastleOpaqueDraws.clear(); gCastleAlphaDraws.clear(); hasWaterVisible = false;
+    opaqueDraws.clear();
+    alphaDraws.clear();
+    fireInstances.clear();
+    volItems.clear();
+    gCastleOpaqueDraws.clear();
+    gCastleAlphaDraws.clear();
+    hasWaterVisible = false;
+
     const bool isFast = (quality == fk::QualityLevel::Fast);
     const uint32_t maxFires = isFast ? 8u : fk::MAX_FIRE_FLAMES;
-    auto addFlame = [&](glm::vec3 p, float w, float h, float s, float it) { if (fireInstances.size() < maxFires) fireInstances.push_back({p,w,h,s,it,1.0f}); };
+    auto addFlame = [&](glm::vec3 p, float w, float h, float s, float it) {
+        if (fireInstances.size() < maxFires) {
+            fireInstances.push_back({ p, w, h, s, it, 1.0f });
+        }
+    };
 
     if (gCastleLoaded) {
         for (size_t i = 0; i < gCastleBatches.size(); ++i) {
@@ -817,43 +860,131 @@ void FrankensteinApp::buildSceneDraws(float dt) {
             if (h.isRoof != 0 && !gShowRoofs) continue;
             glm::vec4 bc(h.tint[0], h.tint[1], h.tint[2], h.tint[3]);
             if (h.isWater != 0) {
-                hasWaterVisible = true; bc.a = 0.85f;
-                gCastleAlphaDraws.push_back({i, makePC(glm::mat4(1.0f), bc, {0,0,0,float(h.texLayer)}, h.rough, 0, 1, fk::MAT_FLAG_WORLD_UV, 0, 0.35f), false, false});
+                hasWaterVisible = true;
+                bc.a = 0.85f;
+                gCastleAlphaDraws.push_back({
+                    i,
+                    makePC(glm::mat4(1.0f), bc, glm::vec4(0.0f, 0.0f, 0.0f, float(h.texLayer)),
+                           h.rough, 0.0f, 1.0f, fk::MAT_FLAG_WORLD_UV, 0.0f, 0.35f),
+                    false,
+                    false
+                });
             } else {
                 glm::vec3 em = (h.emissive > 0.01f) ? (glm::vec3(bc) * h.emissive) : glm::vec3(0.0f);
-                gCastleOpaqueDraws.push_back({i, makePC(glm::mat4(1.0f), bc, {em, float(h.texLayer)}, h.rough, h.metal, 1, h.emissive>0.01f?0.0f:fk::MAT_FLAG_WORLD_UV, 0.02f, 0.22f), h.emissive<=0.01f, h.emissive<=0.01f});
+                float flags = (h.emissive > 0.01f) ? 0.0f : fk::MAT_FLAG_WORLD_UV;
+                bool casts = (h.emissive <= 0.01f);
+                gCastleOpaqueDraws.push_back({
+                    i,
+                    makePC(glm::mat4(1.0f), bc, glm::vec4(em, float(h.texLayer)),
+                           h.rough, h.metal, 1.0f, flags, 0.02f, 0.22f),
+                    casts,
+                    casts
+                });
             }
         }
-        if (!isFast) for (const auto& l : getCastleLights()) if (l.color.r > 0.9f && l.color.g < 0.7f) addFlame(l.pos - glm::vec3(0,0.35f,0), 0.65f, 1.05f, l.pos.x+l.pos.z, 1.85f);
+        if (!isFast) {
+            for (const auto& l : getCastleLights()) {
+                if (l.color.r > 0.9f && l.color.g < 0.7f) {
+                    addFlame(l.pos - glm::vec3(0.0f, 0.35f, 0.0f), 0.65f, 1.05f, l.pos.x + l.pos.z, 1.85f);
+                }
+            }
+        }
     } else {
         for (const auto& fl : game.world.floors) {
-            float w=fl.maxX-fl.minX, d=fl.maxZ-fl.minZ, cx=0.5f*(fl.minX+fl.maxX), cz=0.5f*(fl.minZ+fl.maxZ);
-            if (!fl.isWater && !fl.isAbyss) opaqueDraws.push_back({fk::MESH_FLOOR_TILE, makePC(makeTransform({cx,fl.y,cz},0,{w,1,d}), {fl.tint,1}, {0,0,0,float(fl.texLayer)}, fl.rough, fl.metal, 1, fk::MAT_FLAG_WORLD_UV), false, false});
+            float w = fl.maxX - fl.minX;
+            float d = fl.maxZ - fl.minZ;
+            float cx = 0.5f * (fl.minX + fl.maxX);
+            float cz = 0.5f * (fl.minZ + fl.maxZ);
+            if (!fl.isWater && !fl.isAbyss) {
+                opaqueDraws.push_back({
+                    fk::MESH_FLOOR_TILE,
+                    makePC(makeTransform(glm::vec3(cx, fl.y, cz), 0.0f, glm::vec3(w, 1.0f, d)),
+                           glm::vec4(fl.tint, 1.0f),
+                           glm::vec4(0.0f, 0.0f, 0.0f, float(fl.texLayer)),
+                           fl.rough, fl.metal, 1.0f, fk::MAT_FLAG_WORLD_UV),
+                    false,
+                    false
+                });
+            }
         }
-        for (const auto& ws : game.world.walls) opaqueDraws.push_back({fk::MESH_WALL_FULL, makePC(makeTransform(ws.pos,ws.yaw,{ws.length,ws.height/fk::WALL_HEIGHT,1}), {ws.tint,1}, {0,0,0,float(ws.texLayer)}, 1, 0, 1, fk::MAT_FLAG_WORLD_UV), true, true});
+        for (const auto& ws : game.world.walls) {
+            opaqueDraws.push_back({
+                fk::MESH_WALL_FULL,
+                makePC(makeTransform(ws.pos, ws.yaw, glm::vec3(ws.length, ws.height / fk::WALL_HEIGHT, 1.0f)),
+                       glm::vec4(ws.tint, 1.0f),
+                       glm::vec4(0.0f, 0.0f, 0.0f, float(ws.texLayer)),
+                       1.0f, 0.0f, 1.0f, fk::MAT_FLAG_WORLD_UV),
+                true,
+                true
+            });
+        }
     }
 
     // Postac Panny Mlodej
-    float ww = game.walkWeight, dtS = std::max(dt, 0.001f);
-    float walkBob = 0.5f*(1.0f-std::cos(2.0f*game.playerWalkPhase))*0.058f*ww;
+    float ww = game.walkWeight;
+    float dtS = std::max(dt, 0.001f);
+    float walkBob = 0.5f * (1.0f - std::cos(2.0f * game.playerWalkPhase)) * 0.058f * ww;
     float sB = glm::clamp(1.0f - std::exp(-12.0f * dtS), 0.06f, 0.65f);
     rigBodyPitch = glm::mix(rigBodyPitch, game.moveLean, sB);
-    rigBodyTwist = glm::mix(rigBodyTwist, std::sin(game.playerWalkPhase)*0.11f*ww, sB);
-    rigBodyRoll  = glm::mix(rigBodyRoll, std::cos(game.playerWalkPhase)*0.042f*ww, sB);
+    rigBodyTwist = glm::mix(rigBodyTwist, std::sin(game.playerWalkPhase) * 0.11f * ww, sB);
+    rigBodyRoll  = glm::mix(rigBodyRoll, std::cos(game.playerWalkPhase) * 0.042f * ww, sB);
     rigBodyY     = glm::mix(rigBodyY, walkBob, sB);
-    glm::mat4 baseM = makeTransform(game.playerPos + glm::vec3(0, rigBodyY + game.playerBaseY + game.playerJumpY, 0), game.playerYaw);
-    glm::mat4 upperM = glm::translate(glm::rotate(glm::rotate(glm::rotate(glm::translate(baseM,{0,0.98f,0}),rigBodyTwist,{0,1,0}),rigBodyPitch,{1,0,0}),rigBodyRoll,{0,0,1}),{0,-0.98f,0});
-    opaqueDraws.push_back({fk::MESH_BRIDE_DRESS, makePC(baseM,{0.88f,0.86f,0.92f,1},{0.03f,0.03f,0.06f,fk::TEX_FABRIC},0.82f,0,1,fk::MAT_FLAG_VELVET,0,0.65f,0.02f)});
-    opaqueDraws.push_back({fk::MESH_BRIDE_TORSO, makePC(upperM,{0.97f,0.89f,0.84f,1},{0,0,0,fk::TEX_BONE_FLESH},0.48f,0,1,fk::MAT_FLAG_SSS,0,0.5f)});
-    opaqueDraws.push_back({fk::MESH_BRIDE_HEAD,  makePC(upperM,{0.98f,0.90f,0.85f,1},{0,0,0,fk::TEX_BONE_FLESH},0.44f,0,1,fk::MAT_FLAG_SSS,0,0.55f)});
-    opaqueDraws.push_back({fk::MESH_BRIDE_HAIR,  makePC(upperM,{0.07f,0.06f,0.09f,1},{0,0,0,fk::TEX_FABRIC},0.5f,0.16f)});
-    opaqueDraws.push_back({fk::MESH_BRIDE_STREAK,makePC(upperM,{1,0.99f,0.96f,1},{0.24f,0.28f,0.4f,fk::TEX_FABRIC},0.4f,0)});
+
+    glm::mat4 baseM = makeTransform(
+        game.playerPos + glm::vec3(0.0f, rigBodyY + game.playerBaseY + game.playerJumpY, 0.0f),
+        game.playerYaw,
+        glm::vec3(1.0f));
+    glm::mat4 upperM = glm::translate(
+        glm::rotate(
+            glm::rotate(
+                glm::rotate(
+                    glm::translate(baseM, glm::vec3(0.0f, 0.98f, 0.0f)),
+                    rigBodyTwist, glm::vec3(0.0f, 1.0f, 0.0f)),
+                rigBodyPitch, glm::vec3(1.0f, 0.0f, 0.0f)),
+            rigBodyRoll, glm::vec3(0.0f, 0.0f, 1.0f)),
+        glm::vec3(0.0f, -0.98f, 0.0f));
+
+    opaqueDraws.push_back({
+        fk::MESH_BRIDE_DRESS,
+        makePC(baseM, glm::vec4(0.88f, 0.86f, 0.92f, 1.0f), glm::vec4(0.03f, 0.03f, 0.06f, float(fk::TEX_FABRIC)),
+               0.82f, 0.0f, 1.0f, fk::MAT_FLAG_VELVET, 0.0f, 0.65f, 0.02f)
+    });
+    opaqueDraws.push_back({
+        fk::MESH_BRIDE_TORSO,
+        makePC(upperM, glm::vec4(0.97f, 0.89f, 0.84f, 1.0f), glm::vec4(0.0f, 0.0f, 0.0f, float(fk::TEX_BONE_FLESH)),
+               0.48f, 0.0f, 1.0f, fk::MAT_FLAG_SSS, 0.0f, 0.50f)
+    });
+    opaqueDraws.push_back({
+        fk::MESH_BRIDE_HEAD,
+        makePC(upperM, glm::vec4(0.98f, 0.90f, 0.85f, 1.0f), glm::vec4(0.0f, 0.0f, 0.0f, float(fk::TEX_BONE_FLESH)),
+               0.44f, 0.0f, 1.0f, fk::MAT_FLAG_SSS, 0.0f, 0.55f)
+    });
+    opaqueDraws.push_back({
+        fk::MESH_BRIDE_HAIR,
+        makePC(upperM, glm::vec4(0.07f, 0.06f, 0.09f, 1.0f), glm::vec4(0.0f, 0.0f, 0.0f, float(fk::TEX_FABRIC)),
+               0.50f, 0.16f)
+    });
+    opaqueDraws.push_back({
+        fk::MESH_BRIDE_STREAK,
+        makePC(upperM, glm::vec4(1.0f, 0.99f, 0.96f, 1.0f), glm::vec4(0.24f, 0.28f, 0.40f, float(fk::TEX_FABRIC)),
+               0.40f, 0.0f)
+    });
+
     if (game.hasLamp) {
-        glm::mat4 lampM = glm::scale(glm::translate(upperM, {-0.29f,0.58f,0.23f}), {0.55f,0.55f,0.55f});
-        glm::vec3 lw = glm::vec3(lampM * glm::vec4(0,0.24f,0,1)); game.lampWorldPos = lw + glm::vec3(0,0.26f,0);
-        opaqueDraws.push_back({fk::MESH_LAMP, makePC(lampM,{1,0.82f,0.42f,1},{0.42f,0.26f,0.06f,fk::TEX_BRASS},0.25f,0.88f)});
+        glm::mat4 lampM = glm::scale(
+            glm::translate(upperM, glm::vec3(-0.29f, 0.58f, 0.23f)),
+            glm::vec3(0.55f, 0.55f, 0.55f));
+        glm::vec3 lw = glm::vec3(lampM * glm::vec4(0.0f, 0.24f, 0.0f, 1.0f));
+        game.lampWorldPos = lw + glm::vec3(0.0f, 0.26f, 0.0f);
+        opaqueDraws.push_back({
+            fk::MESH_LAMP,
+            makePC(lampM, glm::vec4(1.0f, 0.82f, 0.42f, 1.0f), glm::vec4(0.42f, 0.26f, 0.06f, float(fk::TEX_BRASS)),
+                   0.25f, 0.88f)
+        });
         addFlame(lw, 0.16f, 0.30f, 8.8f, 1.75f);
-    } else game.lampWorldPos = game.playerPos + glm::vec3(0, 1.2f+game.playerBaseY+game.playerJumpY, 0);
+    } else {
+        game.lampWorldPos = game.playerPos + glm::vec3(0.0f, 1.2f + game.playerBaseY + game.playerJumpY, 0.0f);
+    }
 }
 
 void FrankensteinApp::recordCommandBuffer(VkCommandBuffer cmd, uint32_t frameIdx) {
